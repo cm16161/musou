@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, COMMANDER, COMMANDER_SLAM, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, VETERAN, in_area
+from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, VETERAN, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -99,6 +99,7 @@ class Renderer:
             self.put(1, 0, 'Resize the window or press Q to quit.')
         else:
             self._border(game)
+            self._doors(game)
             self._effects(game)
             self._entities(game)
             self._floaters(game)
@@ -113,7 +114,7 @@ class Renderer:
     def _border(self, game):
         w, h = game.width, game.height
         style, extra = 'border', 0
-        if game.flash > 0 and game.flash_kind == 'musou':
+        if game.flash > 0 and game.flash_kind in ('musou', 'musou_border'):
             style, extra = 'musou', (curses.A_REVERSE if self.frame % 4 < 2 else 0)
         elif game.flash > 0 and game.flash_kind == 'heavy':
             style = 'heavy'
@@ -127,6 +128,28 @@ class Renderer:
         if game.flash > MUSOU.effect_time - 0.12 and game.flash_kind == 'musou':
             for r in range(1, h + 1):
                 self.put(r, 1, ' ' * w, 'musou', curses.A_REVERSE)
+
+    def _doors(self, game):
+        w, h = game.width, game.height
+        arrows = {'N': '^', 'S': 'v', 'W': '<', 'E': '>'}
+        for side in game.doors():
+            lo, hi = game.door_cells(side)
+            if game.room.claimed:
+                beyond = game.neighbour(side)
+                glyph, style = arrows[side], 'dim' if beyond.claimed else 'hurt'
+                extra = curses.A_BOLD if not beyond.claimed and self.frame % 16 < 8 else 0
+            else:
+                glyph, style, extra = '=', 'heavy', 0
+            for i in range(lo, hi + 1):
+                if side == 'N':
+                    self.put(0, i + 1, glyph, style, extra)
+                elif side == 'S':
+                    self.put(h + 1, i + 1, glyph, style, extra)
+                elif side == 'W':
+                    self.put(i + 1, 0, glyph, style, extra)
+                else:
+                    self.put(i + 1, w + 1, glyph, style, extra)
+        self.put(0, 2, f' {game.room.name} ', 'kill' if game.room.claimed else 'hurt', curses.A_BOLD)
 
     def _effect_cells(self, game, x, y, reach):
         for row in range(max(0, int((y - reach) / ASPECT) - 1), min(game.height, int((y + reach) / ASPECT) + 2)):
@@ -237,8 +260,7 @@ class Renderer:
             if 0 <= row < game.height:
                 self.put(row + 1, col + 1, f.text, f.style, curses.A_BOLD)
         if game.reinforce_points:
-            what = 'COMMANDER APPROACHING' if game.reinforce_commander else 'REINFORCEMENTS'
-            banner = f' {what}: WAVE {game.stats.wave + 1} '
+            banner = f' REINFORCEMENTS: WAVE {game.room_wave + 2} '
             self.put(game.height + 1, max(1, (game.width + 2 - len(banner)) // 2), banner, 'hurt', curses.A_BOLD)
         if game.flash > 0 and game.flash_kind == 'musou':
             banner = ' !!! MUSOU !!! '
@@ -265,7 +287,6 @@ class Renderer:
             self.put(y, x + 6, f'[{bar(p.meter, 100, 18)}] {int(p.meter):3d}%', 'musou')
         y += 1
         line(f'Aim   {p.aim_name:<2} {AIM_GLYPHS[p.aim_cell]}', 'aim', curses.A_BOLD)
-        y += 1
 
         if p.current is HEAVY and p.startup > 0:
             action, style = 'HEAVY (charging)', 'heavy'
@@ -274,8 +295,7 @@ class Renderer:
             action = f'{p.current.name} (recovering)'
         else:
             action, style = 'Ready', 'info'
-        line('State ')
-        self.put(y, x + 6, action, style)
+        self.put(y, x + 11, action, style)
         y += 1
         line('Combo ')
         stage1 = 'light' if p.combo_stage >= 1 else 'dim'
@@ -287,10 +307,23 @@ class Renderer:
             self.put(y, x + 16, '~' * int(p.combo_timer * 12), 'light')
         y += 1
 
+        room = game.room
+        if room.claimed:
+            line(f'Room  {room.name} (claimed)'[:HUD_WIDTH], 'kill')
+        else:
+            line(f'Room  {room.name}  wave {game.room_wave + 1}'[:HUD_WIDTH], 'hurt')
+        y += 1
         alive = len(game.alive_enemies())
-        line(f'Wave {game.stats.wave:<3d} Alive {alive:2d}  KO {game.stats.defeated}')
+        line(f'Alive {alive:2d}   KO {game.stats.defeated}')
         if game.reinforce_points:
-            self.put(y, x + 26, f'+{game.reinforce_timer:.1f}s', 'hurt', curses.A_BOLD)
+            self.put(y, x + 20, f'reinf +{game.reinforce_timer:.1f}s', 'hurt', curses.A_BOLD)
+        y += 1
+        boss = game.commander()
+        if boss:
+            line('CMDR  ', 'commander')
+            self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
+        elif not room.claimed:
+            line('CMDR  defeated - clear the room!', 'kill')
         y += 1
         r = game.last_result
         if r:
@@ -298,38 +331,56 @@ class Renderer:
         else:
             line('Last  -')
         y += 1
-        boss = game.commander()
-        if boss:
-            line('CMDR  ', 'commander')
-            self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
+
+        line('-- Map ' + '-' * (HUD_WIDTH - 8), 'dim')
         y += 1
+        self._minimap(game, x, y)
+        y += 3
 
         line('-- Combat log ' + '-' * (HUD_WIDTH - 15), 'dim')
         y += 1
         for text, style in game.log:
             line(text[:HUD_WIDTH], style)
             y += 1
-        y += 5 - len(game.log) + 1
+        y += 5 - len(game.log)
 
         line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
         y += 1
-        for text in ('WASD   move (8-way)',
-                     'IJKL   aim (arrows too; tap two', '       together for diagonals)',
-                     'e/v/{C} infantry/veteran/commander',
-                     'SPACE  light (x2 = combo)',
-                     'H      heavy    M  musou',
-                     'Q      quit'):
+        for text in ('WASD move   IJKL/arrows aim',
+                     'SPACE light  H heavy  M musou',
+                     'e/v/{C} infantry/vet/boss  Q quit'):
             line(text)
             y += 1
+
+    def _minimap(self, game, x, y):
+        legend = ['@ you    + camp',
+                  'C hostile chamber',
+                  f'O claimed {game.stats.rooms_claimed}/{game.chambers_total}']
+        for gy in range(3):
+            for gx in range(3):
+                room = game.rooms[(gx, gy)]
+                if room is game.room:
+                    glyph, style, extra = '@', 'player', curses.A_REVERSE
+                elif (gx, gy) == HOME_ROOM:
+                    glyph, style, extra = '+', 'kill', 0
+                elif room.claimed:
+                    glyph, style, extra = 'O', 'kill', curses.A_BOLD
+                else:
+                    glyph, style, extra = 'C', 'hurt', curses.A_BOLD
+                self.put(y + gy, x + gx * 3, '[', 'dim')
+                self.put(y + gy, x + gx * 3 + 1, glyph, style, extra)
+                self.put(y + gy, x + gx * 3 + 2, ']', 'dim')
+            self.put(y + gy, x + 11, legend[gy], 'dim')
 
     def _overlay(self, game):
         s = game.stats
         minutes, seconds = divmod(int(game.time), 60)
+        won = game.state == 'victory'
         lines = [
-            '*** DEFEATED ***',
+            '*** ALL CHAMBERS CLAIMED ***' if won else '*** DEFEATED ***',
             '',
             f'Time            {minutes}:{seconds:02d}',
-            f'Wave reached    {s.wave:>6}',
+            f'Chambers claimed {s.rooms_claimed:>3}/{game.chambers_total}',
             f'Enemies defeated {s.defeated:>5}',
             f'  veterans      {s.veterans:>6}',
             f'  commanders    {s.commanders:>6}',
@@ -345,7 +396,7 @@ class Renderer:
         width = max(len(l) for l in lines) + 4
         top = max(1, (game.height + 2 - len(lines) - 2) // 2)
         left = max(1, (game.width + 2 - width) // 2)
-        style = 'hurt'
+        style = 'kill' if won else 'hurt'
         self.put(top, left, '+' + '-' * (width - 2) + '+', style)
         for i, text in enumerate(lines, start=1):
             self.put(top + i, left, '| ' + text.ljust(width - 4) + ' |', style if i == 1 else 'info',

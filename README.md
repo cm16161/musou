@@ -1,19 +1,34 @@
 # Musou combat prototype
 
-A terminal top-down action sandbox: one powerful warrior against endless waves
-of infantry. The battle opens with 30 soldiers; whenever 15 or fewer remain,
-reinforcements are announced (blinking `!` on the field edge, banner on the
-bottom border) and arrive 2.5s later to bring the field back to 30. Each wave
-is slightly tougher and faster, capped at wave 10, and each arrival restores
-20 HP ("second wind"). The run ends when you fall.
+A terminal top-down action sandbox: one powerful warrior storming a fortress
+of chambers, each held by a garrison and its Commander.
+
+## Claiming chambers
+
+The fortress is a 3x3 grid of chambers. You start in the empty **Camp** in the
+middle; the other 8 chambers are hostile. The minimap on the HUD shows where
+you are (`@`), hostile chambers (`C`) and claimed ones (`O`).
+
+1. Walk through a doorway (the `^ v < >` gaps in the walls; red ones lead to
+   hostile chambers) to enter the next chamber.
+2. The doors slam shut (`=`) and the garrison of 29 soldiers plus a Commander
+   attacks from the far side.
+3. While the Commander lives, reinforcements keep coming: whenever 15 or fewer
+   remain, a wave is announced (blinking `!` at the edge, banner on the bottom
+   border) and arrives 2.5s later to bring the room back to 30. Each arrival
+   restores 20 HP ("second wind").
+4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
+   and the chamber is **claimed**: the doors open and you recover 40 HP.
+5. Each claimed chamber makes the next garrison and boss tougher, with one more
+   Veteran. Claim all 8 to win. The run ends if you fall.
 
 ## Enemies
 
 | Enemy | Glyph | Notes |
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
-| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it. Three in the opening wave; more each wave (10% rising to 35%). |
-| Commander | `{C}` | Boss with an HP bar on the HUD. Arrives with wave 2, then every 3 waves (5, 8, ...), one at a time. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
+| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it. Three in a chamber's starting garrison plus one per chamber already claimed; reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
+| Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
 
 ## Run
 
@@ -39,7 +54,7 @@ python3 -m unittest discover tests
 | Space | Light attack; press again quickly for the Combo 2 finisher |
 | H | Heavy attack (short wind-up, long reach, big knockback) |
 | M | Musou attack (needs a full meter) |
-| R | Restart after defeat |
+| R | Restart after victory or defeat |
 | Q | Quit |
 
 Terminals only send key presses and auto-repeat, not key releases. Movement

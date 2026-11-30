@@ -30,8 +30,6 @@ WAVE_HEAL = 20
 ENEMY_HP = 54
 INITIAL_VETERANS = 3
 VETERAN_CHANCE = (0.10, 0.04, 0.35)   # base, per wave, cap
-COMMANDER_FIRST_WAVE = 2
-COMMANDER_EVERY = 3
 COMMANDER_KILL_HEAL = 25
 MAX_ATTACKERS = 3
 ENEMY_ATTACK_GAP = 0.5
@@ -41,6 +39,18 @@ PLAYER_PERSONAL_SPACE = 1.9
 KNOCKBACK_DECAY = 7.0
 CORPSE_TIME = 1.6
 END_SCREEN_DELAY = 1.2
+
+ROOM_NAMES = {
+    (0, 0): 'North-West Keep', (1, 0): 'North Gate', (2, 0): 'North-East Tower',
+    (0, 1): 'West Barracks', (1, 1): 'Camp', (2, 1): 'East Barracks',
+    (0, 2): 'South-West Armory', (1, 2): 'South Gate', (2, 2): 'South-East Fort',
+}
+HOME_ROOM = (1, 1)
+ROOM_CLAIM_HEAL = 40
+DOOR_HALF_WIDTH = 2    # doorway spans 2*N+1 cells in the top and bottom walls
+DOOR_HALF_HEIGHT = 1   # and 2*N+1 rows in the side walls
+DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
+OPPOSITE = {'N': 'S', 'S': 'N', 'W': 'E', 'E': 'W'}
 
 
 @dataclass(frozen=True)
@@ -181,6 +191,14 @@ class Enemy:
 
 
 @dataclass
+class Room:
+    gx: int
+    gy: int
+    name: str
+    claimed: bool = False
+
+
+@dataclass
 class Effect:
     spec: AttackSpec
     x: float
@@ -213,7 +231,7 @@ class Stats:
     defeated: int = 0
     hits: int = 0
     best_hits: int = 0
-    wave: int = 1
+    rooms_claimed: int = 0
     veterans: int = 0
     commanders: int = 0
     damage_dealt: int = 0
@@ -227,7 +245,10 @@ class Game:
         self.rng = random.Random(seed)
         self.width, self.height = width, height
         self.player = Player(width / 2, height * ASPECT / 2)
-        self.enemies = self._spawn()
+        self.rooms = {pos: Room(*pos, name, claimed=pos == HOME_ROOM) for pos, name in ROOM_NAMES.items()}
+        self.room = self.rooms[HOME_ROOM]
+        self.room_wave = 0
+        self.enemies = []
         self.effects = []
         self.floaters = []
         self.log = deque(maxlen=5)
@@ -245,8 +266,8 @@ class Game:
         self._damage_log = None
         self.reinforce_timer = 0.0
         self.reinforce_points = []
-        self.reinforce_commander = False
-        self.add_log('Battle start! 30 soldiers incoming', 'info')
+        self.add_log(f'Camp secured. Claim all {len(self.rooms) - 1} chambers!', 'info')
+        self.add_log('Walk through a doorway to attack', 'dim')
 
     @property
     def max_x(self):
@@ -269,29 +290,102 @@ class Game:
         for e in self.enemies:
             e.x, e.y = self.clamp(e.x, e.y)
 
-    def _spawn(self):
-        rng = self.rng
-        cx, cy = self.player.x, self.player.y
+    # ---------------------------------------------------------------- rooms
+
+    @property
+    def chambers_total(self):
+        return len(self.rooms) - 1
+
+    def _level(self):
+        return 1 + self.stats.rooms_claimed + self.room_wave
+
+    def doors(self):
+        return [side for side, (dx, dy) in DOOR_DIRS.items()
+                if (self.room.gx + dx, self.room.gy + dy) in self.rooms]
+
+    def door_cells(self, side):
+        """First and last cell along the wall that the doorway on `side` covers."""
+        if side in 'NS':
+            mid, half = self.width // 2, DOOR_HALF_WIDTH
+        else:
+            mid, half = self.height // 2, DOOR_HALF_HEIGHT
+        return mid - half, mid + half
+
+    def neighbour(self, side):
+        dx, dy = DOOR_DIRS[side]
+        return self.rooms.get((self.room.gx + dx, self.room.gy + dy))
+
+    def enter_room(self, pos, via=None):
+        """Move into the room at `pos`. `via` is the wall the player walked out through."""
+        room = self.rooms[pos]
+        p = self.player
+        if via:
+            side = OPPOSITE[via]
+            lo, hi = self.door_cells(side)
+            mid = (lo + hi + 1) / 2
+            p.x = {'W': 1.0, 'E': self.max_x - 1.0}.get(side, mid)
+            p.y = {'N': 1.0, 'S': self.max_y - 1.0}.get(side, mid * ASPECT)
+        self.room = room
+        self.room_wave = 0
+        self.effects = []
+        self.floaters = []
+        self.reinforce_points = []
+        self.buffered = None
+        if room.claimed:
+            self.enemies = []
+            self.add_log(f'Entered {room.name} (claimed)', 'dim')
+        else:
+            self.enemies = self._spawn_garrison()
+            self.add_log(f'{room.name}: the doors slam shut!', 'hurt')
+            self.flash, self.flash_kind = 0.15, 'heavy'
+
+    def _claim_room(self):
+        room, p = self.room, self.player
+        room.claimed = True
+        self.stats.rooms_claimed += 1
+        healed = min(ROOM_CLAIM_HEAL, PLAYER_HP - p.hp)
+        p.hp += healed
+        self.add_log(f'{room.name} CLAIMED! ({self.stats.rooms_claimed}/{self.chambers_total})', 'musou')
+        if healed:
+            self.add_log(f'Doors open. Rest: +{healed} HP', 'kill')
+        self.floaters.append(Floater('CHAMBER CLAIMED!', p.x, p.y - ASPECT * 2, 'musou', 2.0))
+        self.flash, self.flash_kind = 0.4, 'musou_border'
+        if all(r.claimed for r in self.rooms.values()):
+            self.state = 'victory'
+            self.add_log('Every chamber is yours!', 'musou')
+
+    def _spawn_garrison(self):
+        """The room's soldiers plus its Commander, placed on the far side from the player."""
+        rng, p = self.rng, self.player
+        cx, cy = self.width / 2, self.height * ASPECT / 2
+        level = self._level()
+        if math.hypot(p.x - cx, p.y - cy) < 5:
+            away, spread = rng.uniform(0, 2 * math.pi), 2 * math.pi
+        else:
+            away, spread = math.atan2(cy - p.y, cx - p.x), math.pi
+        soldiers = ENEMY_COUNT - 1
+        veterans = set(rng.sample(range(soldiers), min(soldiers, INITIAL_VETERANS + self.stats.rooms_claimed)))
         enemies = []
-        veterans = set(rng.sample(range(ENEMY_COUNT), INITIAL_VETERANS))
-        offset = rng.uniform(0, 2 * math.pi)
         for g in range(ENEMY_GROUPS):
-            angle = offset + g * 2 * math.pi / ENEMY_GROUPS + rng.uniform(-0.3, 0.3)
+            if spread >= 2 * math.pi:
+                angle = away + g * spread / ENEMY_GROUPS
+            else:
+                angle = away - spread / 2 + g * spread / (ENEMY_GROUPS - 1)
+            angle += rng.uniform(-0.2, 0.2)
             gx = cx + math.cos(angle) * self.width * 0.38
             gy = cy + math.sin(angle) * self.height * ASPECT * 0.38
-            count = ENEMY_COUNT // ENEMY_GROUPS + (1 if g < ENEMY_COUNT % ENEMY_GROUPS else 0)
+            count = soldiers // ENEMY_GROUPS + (1 if g < soldiers % ENEMY_GROUPS else 0)
             for _ in range(count):
                 x, y = self.clamp(gx + rng.uniform(-3.5, 3.5), gy + rng.uniform(-3.5, 3.5))
                 kind = VETERAN if len(enemies) in veterans else INFANTRY
-                enemies.append(Enemy(x, y, rng, 1, kind))
+                enemies.append(Enemy(x, y, rng, level, kind))
+        bx = cx + math.cos(away) * self.width * 0.25
+        by = cy + math.sin(away) * self.height * ASPECT * 0.25
+        enemies.append(Enemy(*self.clamp(bx, by), rng, level, COMMANDER))
         return enemies
 
     def commander(self):
         return next((e for e in self.enemies if e.alive and e.kind is COMMANDER), None)
-
-    def _commander_due(self, wave):
-        return (wave >= COMMANDER_FIRST_WAVE and (wave - COMMANDER_FIRST_WAVE) % COMMANDER_EVERY == 0
-                and self.commander() is None)
 
     def _edge_point(self):
         p = self.player
@@ -309,42 +403,42 @@ class Game:
         return best[1], best[2]
 
     def _update_reinforcements(self, dt):
+        """Reinforcements keep coming for as long as the room's Commander lives."""
+        if self.room.claimed:
+            return
         alive = len(self.alive_enemies())
+        boss = self.commander()
         if not self.reinforce_points:
-            if alive <= REINFORCE_THRESHOLD:
+            if boss and alive <= REINFORCE_THRESHOLD:
                 groups = math.ceil((ENEMY_COUNT - alive) / REINFORCE_GROUP)
                 self.reinforce_points = [self._edge_point() for _ in range(groups)]
                 self.reinforce_timer = REINFORCE_WARNING
-                self.reinforce_commander = self._commander_due(self.stats.wave + 1)
-                if self.reinforce_commander:
-                    self.add_log(f'Wave {self.stats.wave + 1}: a COMMANDER approaches!', 'hurt')
-                else:
-                    self.add_log(f'Wave {self.stats.wave + 1}: reinforcements!', 'hurt')
+                self.add_log(f'Wave {self.room_wave + 2}: reinforcements!', 'hurt')
+            return
+        if not boss:
+            self.reinforce_points = []
+            self.add_log('Reinforcements fall back!', 'kill')
             return
         self.reinforce_timer -= dt
         if self.reinforce_timer > 0:
             return
-        self.stats.wave += 1
+        self.room_wave += 1
         healed = min(WAVE_HEAL, PLAYER_HP - self.player.hp)
         self.player.hp += healed
         if healed:
             self.add_log(f'Second wind: +{healed} HP', 'kill')
-        wave = self.stats.wave
+        level = self._level()
         remaining = ENEMY_COUNT - alive
         base, growth, cap = VETERAN_CHANCE
-        veteran_chance = min(cap, base + growth * (wave - 1))
+        veteran_chance = min(cap, base + growth * (level - 1))
         for i, (gx, gy) in enumerate(self.reinforce_points):
             count = math.ceil(remaining / (len(self.reinforce_points) - i))
-            for n in range(count):
-                if i == 0 and n == 0 and self.reinforce_commander:
-                    self.enemies.append(Enemy(gx, gy, self.rng, wave, COMMANDER))
-                    continue
+            for _ in range(count):
                 kind = VETERAN if self.rng.random() < veteran_chance else INFANTRY
                 x, y = self.clamp(gx + self.rng.uniform(-3, 3), gy + self.rng.uniform(-3, 3))
-                self.enemies.append(Enemy(x, y, self.rng, wave, kind))
+                self.enemies.append(Enemy(x, y, self.rng, level, kind))
             remaining -= count
         self.reinforce_points = []
-        self.reinforce_commander = False
 
     # ------------------------------------------------------------------ log
 
@@ -491,6 +585,7 @@ class Game:
             healed = min(COMMANDER_KILL_HEAL, PLAYER_HP - p.hp)
             p.hp += healed
             self.add_log(f'COMMANDER DEFEATED! +{healed} HP', 'musou')
+            self.add_log('No more reinforcements. Clear the room!', 'info')
             self.floaters.append(Floater('COMMANDER DOWN!', p.x, p.y - ASPECT * 3, 'musou', 1.8))
             self.flash, self.flash_kind = 0.3, 'heavy'
         if not was_full and p.meter >= 100:
@@ -524,6 +619,8 @@ class Game:
             self._update_enemies(dt)
         self._update_reinforcements(dt)
         self.enemies = [e for e in self.enemies if e.alive or e.corpse > 0 or e.kbx or e.kby]
+        if not self.room.claimed and not self.alive_enemies() and not self.reinforce_points:
+            self._claim_room()
 
     def _update_effects(self, dt):
         if self.state != 'playing':
@@ -563,8 +660,17 @@ class Game:
 
         mx, my = normalize(*self.move)
         factor = p.current.move_factor if p.current else 1.0
-        p.x, p.y = self.clamp(p.x + mx * PLAYER_SPEED * factor * dt,
-                              p.y + my * PLAYER_SPEED * factor * dt)
+        nx = p.x + mx * PLAYER_SPEED * factor * dt
+        ny = p.y + my * PLAYER_SPEED * factor * dt
+        side = 'W' if nx < 0 else 'E' if nx > self.max_x else 'N' if ny < 0 else 'S' if ny > self.max_y else None
+        if side and self.room.claimed and side in self.doors():
+            lo, hi = self.door_cells(side)
+            along = int(p.x) if side in 'NS' else int(p.y / ASPECT)
+            if lo <= along <= hi:
+                room = self.neighbour(side)
+                self.enter_room((room.gx, room.gy), via=side)
+                return
+        p.x, p.y = self.clamp(nx, ny)
 
     def _apply_knockback(self, e, dt):
         if not (e.kbx or e.kby):
