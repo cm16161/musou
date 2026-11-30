@@ -40,11 +40,15 @@ each light, and the HUD line `H >` shows which finisher H will do right now.
 | C2: Space H | Rising Gale: burst all around you | Sweep: a 320-degree swing | Cyclone: spin 3 times | Backstep Shot: leap back 6 and fire 5 arrows in a fan |
 | C3: Space Space H | Dash Strike: dash 7 forward, hitting everything along the way | Flurry: 6 rapid thrusts | Axe Throw: a piercing thrown axe | Rapid Fire: 6 quick pairs of arrows |
 | C4: Space x3, H | Whirlwind: spin 4 times | Pole Vault: vault 8 forward and slam on landing | Fissure: a long, wide shockwave down the aim line | Scatter Volley: 9 piercing arrows in a cone |
-| Musou: M | Ring around you | Dragon Lance: a broad beam across the room | Cataclysm: the biggest ring | Arrow Storm: a ring of 40 piercing arrows |
+| Musou: M | Thousand Cuts: 5 dash-slashes, each toward wherever you aim at that moment, then a burst around you | Dragon Charge: charge across the room in a wide band, then charge again in your new aim direction | Earthsplitter: 8 fissures in a star around you, twice | Arrow Storm: 4 rings of 16 piercing arrows, each rotated to form a spiral |
 
 The Sword and Axe clear crowds most easily. The Spear rewards lining enemies
 up. The Bow is weak up close, so keep moving: Backstep Shot (C2) helps you
 escape.
+
+You are invulnerable for the whole of a Musou. The Sword and Spear Musous go
+wherever you aim, so steer them into the crowd. The Axe and Bow Musous cover
+every direction.
 
 ## Enemies
 

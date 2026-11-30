@@ -75,6 +75,9 @@ class AttackSpec:
     dash: float = 0.0     # player moves this far along the aim (negative = backwards) as it strikes
     repeat: int = 1       # multi-hit attacks strike this many times...
     interval: float = 0.0  # ...this far apart
+    finale: 'AttackSpec' = None  # struck one interval after the last repeat
+    rays: int = 1         # lines/arcs struck in this many evenly spaced directions at once
+    spin: float = 0.0     # degrees each repeat of a volley is rotated by
     arrows: int = 0
     spread: float = 0.0   # degrees either side of the aim; 360 fires a full ring
     pierce: bool = False
@@ -102,7 +105,9 @@ DASH_STRIKE = AttackSpec('Dash Strike', 'line', 10.0, 0, 38, 9.0, 1.0, 0.1, 0.5,
                          kind='heavy', width=2.2, dash=7.0)
 WHIRLWIND = AttackSpec('Whirlwind', 'circle', 8.0, 180, 20, 1.5, 0.9, 0.1, 0.45, 0.6, 0.5, 0.18, 0.03,
                        kind='heavy', repeat=4, interval=0.15)
-MUSOU = AttackSpec('MUSOU', 'circle', 19.0, 180, 90, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15, kind='musou')
+FINAL_CUT = AttackSpec('Final Cut', 'circle', 16.0, 180, 90, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.6, 0.15, kind='musou')
+THOUSAND_CUTS = AttackSpec('THOUSAND CUTS', 'line', 8.0, 0, 35, 6.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.25, 0.05,
+                           kind='musou', width=3.0, dash=5.0, repeat=5, interval=0.18, finale=FINAL_CUT)
 
 THRUST = AttackSpec('Thrust', 'line', 10.0, 0, 15, 3.0, 0.35, 0.0, 0.15, 0.6, 0.7, 0.14, 0.0, width=0.9)
 LUNGE = AttackSpec('Lunge', 'line', 13.0, 0, 26, 5.5, 0.55, 0.05, 0.30, 0.9, 0.4, 0.2, 0.03,
@@ -114,8 +119,8 @@ FLURRY = AttackSpec('Flurry', 'line', 11.0, 0, 12, 1.0, 0.5, 0.05, 0.35, 0.4, 0.
                     kind='heavy', width=1.6, repeat=6, interval=0.08)
 POLE_VAULT = AttackSpec('Pole Vault', 'circle', 7.5, 180, 36, 11.0, 1.2, 0.25, 0.55, 1.3, 0.0, 0.3, 0.1,
                         kind='heavy', dash=8.0)
-DRAGON_LANCE = AttackSpec('DRAGON LANCE', 'line', 60.0, 0, 100, 18.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15,
-                          kind='musou', width=7.0)
+DRAGON_CHARGE = AttackSpec('DRAGON CHARGE', 'line', 30.0, 0, 75, 14.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.5, 0.1,
+                           kind='musou', width=4.5, dash=26.0, repeat=2, interval=0.45)
 
 CHOP = AttackSpec('Chop', 'arc', 7.5, 65, 20, 5.5, 0.6, 0.12, 0.32, 1.0, 0.4, 0.2, 0.04)
 CLEAVE = AttackSpec('Cleave', 'arc', 8.5, 110, 28, 8.0, 0.85, 0.15, 0.5, 1.2, 0.3, 0.25, 0.06)
@@ -128,8 +133,8 @@ FISSURE = AttackSpec('Fissure', 'line', 26.0, 0, 55, 12.0, 1.2, 0.45, 0.75, 1.4,
                      kind='heavy', width=2.5)
 EARTHSHAKER = AttackSpec('Earthshaker', 'circle', 10.5, 180, 40, 13.0, 1.2, 0.45, 0.75, 1.5, 0.1, 0.35, 0.12,
                          kind='heavy')
-CATACLYSM = AttackSpec('CATACLYSM', 'circle', 22.0, 180, 120, 22.0, 1.6, 0.0, 0.7, 0.0, 0.0, 0.8, 0.18,
-                       kind='musou')
+EARTHSPLITTER = AttackSpec('EARTHSPLITTER', 'line', 26.0, 0, 80, 18.0, 1.6, 0.0, 0.7, 0.0, 0.0, 0.6, 0.15,
+                           kind='musou', width=2.5, rays=8, repeat=2, interval=0.4)
 
 SHOT = AttackSpec('Shot', 'arrow', 32.0, 0, 16, 1.5, 0.25, 0.0, 0.2, 0.5, 0.8, 0.0, 0.0, width=0.5, arrows=1)
 SPREAD = AttackSpec('Spread', 'arrow', 26.0, 0, 13, 2.0, 0.3, 0.0, 0.35, 0.4, 0.7, 0.0, 0.0,
@@ -142,12 +147,13 @@ RAPID_FIRE = AttackSpec('Rapid Fire', 'arrow', 32.0, 0, 14, 1.5, 0.35, 0.05, 0.3
                         kind='heavy', width=0.5, arrows=2, spread=4, repeat=6, interval=0.08)
 SCATTER_VOLLEY = AttackSpec('Scatter Volley', 'arrow', 30.0, 0, 22, 5.0, 0.9, 0.2, 0.55, 0.6, 0.2, 0.0, 0.05,
                             kind='heavy', width=0.5, arrows=9, spread=40, pierce=True)
-ARROW_STORM = AttackSpec('ARROW STORM', 'arrow', 34.0, 0, 55, 8.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.1,
-                         kind='musou', width=0.5, arrows=40, spread=360, pierce=True)
+ARROW_STORM = AttackSpec('ARROW STORM', 'arrow', 34.0, 0, 40, 8.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.5, 0.1,
+                         kind='musou', width=0.5, arrows=16, spread=360, pierce=True, repeat=4, interval=0.15,
+                         spin=11.25)
 
-SWORD = Weapon('Sword', (LIGHT_1, LIGHT_2, LIGHT_3), (HEAVY, RISING_GALE, DASH_STRIKE, WHIRLWIND), MUSOU)
-SPEAR = Weapon('Spear', (THRUST, THRUST, LUNGE), (SKEWER, SPEAR_SWEEP, FLURRY, POLE_VAULT), DRAGON_LANCE)
-AXE = Weapon('Axe', (CHOP, CLEAVE, OVERHEAD), (EARTHSHAKER, CYCLONE, AXE_THROW, FISSURE), CATACLYSM)
+SWORD = Weapon('Sword', (LIGHT_1, LIGHT_2, LIGHT_3), (HEAVY, RISING_GALE, DASH_STRIKE, WHIRLWIND), THOUSAND_CUTS)
+SPEAR = Weapon('Spear', (THRUST, THRUST, LUNGE), (SKEWER, SPEAR_SWEEP, FLURRY, POLE_VAULT), DRAGON_CHARGE)
+AXE = Weapon('Axe', (CHOP, CLEAVE, OVERHEAD), (EARTHSHAKER, CYCLONE, AXE_THROW, FISSURE), EARTHSPLITTER)
 BOW = Weapon('Bow', (SHOT, SHOT, SPREAD), (POWER_SHOT, BACKSTEP_SHOT, RAPID_FIRE, SCATTER_VOLLEY), ARROW_STORM)
 WEAPONS = (SWORD, SPEAR, AXE, BOW)
 
@@ -187,6 +193,21 @@ DIRECTION_NAMES = {
 
 
 LINE_POINT_BLANK = 3.0   # lines also hit anything this close, so enemies hugging you are never out of reach
+
+
+def phases(spec):
+    return spec.repeat + (1 if spec.finale else 0)
+
+
+def duration(spec):
+    """How long the attacker is busy."""
+    last = spec.finale or spec
+    return spec.startup + (phases(spec) - 1) * spec.interval + last.recovery
+
+
+def rotate(v, degrees):
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return (v[0] * c - v[1] * s, v[0] * s + v[1] * c)
 
 
 def in_area(spec, dx, dy, aim, slack=0.0):
@@ -302,6 +323,7 @@ class Strike:
     """Results of one attack, gathered until all of its arrows have landed."""
     spec: AttackSpec
     pending: int = 0
+    phase: int = 0
     hits: int = 0
     damage: int = 0
     meter: float = 0.0
@@ -371,6 +393,7 @@ class Game:
         self.time = 0.0
         self.hitstop = 0.0
         self.flash = 0.0
+        self.flash_total = 0.0
         self.flash_kind = None
         self.last_result = None
         self.move = (0, 0)
@@ -628,7 +651,7 @@ class Game:
             spec = weapon.musou
             p.combo_stage, p.combo_timer = 0, 0.0
             p.meter = 0.0
-            p.invulnerable = max(p.invulnerable, spec.startup + spec.effect_time + spec.recovery)
+            p.invulnerable = max(p.invulnerable, duration(spec) + spec.effect_time)
         self._start_attack(spec)
 
     def next_finisher(self):
@@ -640,21 +663,23 @@ class Game:
         p = self.player
         p.current = spec
         p.startup = spec.startup
-        p.busy = spec.startup + (spec.repeat - 1) * spec.interval + spec.recovery
-        p.strike = Strike(spec, pending=spec.repeat)
-        p.repeats_left = spec.repeat
+        p.busy = duration(spec)
+        p.strike = Strike(spec, pending=phases(spec))
+        p.repeats_left = phases(spec)
         p.repeat_timer = 0.0
         if spec.startup <= 0:
             self._strike(spec)
 
     # --------------------------------------------------------------- combat
 
-    def _strike(self, spec):
+    def _strike(self, attack):
         """One hit of the current attack (multi-hit attacks call this repeatedly)."""
         p = self.player
         strike = p.strike
+        spec = attack.finale if attack.finale and strike.phase == attack.repeat else attack
+        strike.phase += 1
         p.repeats_left -= 1
-        p.repeat_timer = spec.interval
+        p.repeat_timer = attack.interval
         # Lines start from the player's cell centre so a horizontal thrust stays on one row.
         # A dashing line hits everything along the path from where the dash started.
         ox, oy = cell_center(p.x, p.y) if spec.shape == 'line' else (p.x, p.y)
@@ -664,31 +689,35 @@ class Game:
                 ox, oy = p.x, p.y
         if spec.kind == 'heavy':
             self.flash, self.flash_kind = 0.12, 'heavy'
-        elif spec.kind == 'musou':
-            self.flash, self.flash_kind = spec.effect_time, 'musou'
+        elif spec.kind == 'musou' and strike.phase == 1:
+            self.flash = self.flash_total = duration(attack) - attack.startup
+            self.flash_kind = 'musou'
         if spec.shape == 'arrow':
             self._fire(strike)
             self._phase_done(strike)
             return
 
+        aims = [rotate(p.aim, 360 * i / spec.rays) for i in range(spec.rays)]
         for e in self.enemies:
             if not e.alive:
                 continue
             ex, ey = cell_center(e.x, e.y)
             dx, dy = ex - ox, ey - oy
-            if not in_area(spec, dx, dy, p.aim, e.kind.radius - INFANTRY.radius):
+            aim = next((a for a in aims if in_area(spec, dx, dy, a, e.kind.radius - INFANTRY.radius)), None)
+            if aim is None:
                 continue
-            radial = normalize(dx, dy) if math.hypot(dx, dy) > 0.1 else p.aim
+            radial = normalize(dx, dy) if math.hypot(dx, dy) > 0.1 else aim
             if spec.shape == 'arc':
-                direction = normalize(radial[0] + p.aim[0] * 0.8, radial[1] + p.aim[1] * 0.8)
+                direction = normalize(radial[0] + aim[0] * 0.8, radial[1] + aim[1] * 0.8)
             elif spec.shape == 'line':
-                direction = p.aim
+                direction = aim
             else:
                 direction = radial
             self._hit(strike, e, direction)
 
-        stage = p.combo_stage if spec.kind == 'light' else p.repeats_left + 1
-        self.effects.append(Effect(spec, ox, oy, p.aim, -1 if stage % 2 == 0 else 1))
+        stage = p.combo_stage if spec.kind == 'light' else strike.phase
+        for aim in aims:
+            self.effects.append(Effect(spec, ox, oy, aim, -1 if stage % 2 == 0 else 1))
         self._phase_done(strike)
 
     def _phase_done(self, strike):
@@ -699,7 +728,7 @@ class Game:
     def _fire(self, strike):
         p, spec = self.player, strike.spec
         x, y = cell_center(p.x, p.y)
-        base = math.atan2(p.aim[1], p.aim[0])
+        base = math.atan2(p.aim[1], p.aim[0]) + math.radians(spec.spin * (strike.phase - 1))
         if spec.spread >= 360:
             angles = [base + 2 * math.pi * i / spec.arrows for i in range(spec.arrows)]
         elif spec.arrows > 1:

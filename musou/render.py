@@ -135,7 +135,7 @@ class Renderer:
         for r in range(1, h + 1):
             self.put(r, 0, '#', style, extra)
             self.put(r, w + 1, '#', style, extra)
-        if game.flash > game.player.weapon.musou.effect_time - 0.12 and game.flash_kind == 'musou':
+        if game.flash > game.flash_total - 0.12 and game.flash_kind == 'musou':
             for r in range(1, h + 1):
                 self.put(r, 1, ' ' * w, 'musou', curses.A_REVERSE)
 

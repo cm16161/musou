@@ -150,16 +150,17 @@ class Attacks(unittest.TestCase):
         self.assertEqual(game.last_result.hits, 2)
 
     def test_musou_needs_full_meter_and_consumes_it(self):
-        game = arena([(5, 0), (-12, 6), (0, -14), (14, 8), (30, 0)])
+        game = arena([(5, 0), (12, 2), (19, -2), (26, 0), (-20, 0)])
         game.request_attack('musou')
         self.assertIsNone(game.player.current)
         game.player.meter = 100
         game.request_attack('musou')
-        self.assertIs(game.player.current, g.MUSOU)
+        self.assertIs(game.player.current, g.THOUSAND_CUTS)
         self.assertEqual(game.player.meter, 0)
-        self.assertEqual(game.last_result.hits, 4)
+        run(game, g.duration(g.THOUSAND_CUTS))
         self.assertEqual(game.last_result.kills, 4)
         self.assertTrue(game.enemies[4].alive)
+        self.assertEqual(game.stats.attacks, 1)
 
     def test_meter_builds_from_hits_and_kills(self):
         game = arena([(3, 0), (3, 2)])
@@ -247,7 +248,7 @@ class Simulation(unittest.TestCase):
         self.assertFalse(game.room.claimed)
         capped = round(g.ENEMY_HP * (1 + g.WAVE_HP_GROWTH * (g.WAVE_SCALE_CAP - 1)))
         self.assertTrue(all(e.hp == capped for e in game.enemies if e.kind is g.INFANTRY))
-        self.assertLess(capped, g.MUSOU.damage)
+        self.assertLess(capped, g.FINAL_CUT.damage)
 
 
 def place(game, kind, dx, dy):
@@ -590,9 +591,58 @@ class Weapons(unittest.TestCase):
         game = armed(g.BOW, [(8, 0), (-8, 0), (0, 10), (0, -10), (6, 6)])
         game.player.meter = 100
         game.request_attack('musou')
-        run(game, 1.0)
+        run(game, 1.5)
         self.assertTrue(all(e.hp < 1000 for e in game.enemies))
         self.assertEqual(game.stats.musou_used, 1)
+        self.assertEqual(game.last_result.name, 'ARROW STORM')
+
+    def test_arrow_storm_volleys_spiral(self):
+        game = armed(g.BOW, [])
+        game.player.meter = 100
+        game.request_attack('musou')
+        first = {round(math.atan2(a.dy, a.dx), 3) for a in game.projectiles}
+        run(game, g.ARROW_STORM.interval + DT)
+        second = {round(math.atan2(a.dy, a.dx), 3) for a in game.projectiles} - first
+        self.assertEqual(len(first), g.ARROW_STORM.arrows)
+        self.assertEqual(len(second), g.ARROW_STORM.arrows)
+
+    def test_every_musou_is_different(self):
+        shapes = {(w.musou.shape, w.musou.dash > 0, w.musou.rays, w.musou.finale is not None) for w in g.WEAPONS}
+        self.assertEqual(len(shapes), len(g.WEAPONS))
+
+    def test_thousand_cuts_dashes_where_you_aim_then_bursts(self):
+        game = armed(g.SWORD, [(-12, 0)])
+        p = game.player
+        x0, y0 = p.x, p.y
+        p.meter = 100
+        game.request_attack('musou')
+        self.assertAlmostEqual(p.x - x0, g.THOUSAND_CUTS.dash)
+        game.set_aim((0, 1))
+        run(game, g.THOUSAND_CUTS.interval + DT)
+        self.assertGreater(p.y - y0, g.THOUSAND_CUTS.dash - 0.1)
+        run(game, g.duration(g.THOUSAND_CUTS))
+        self.assertTrue(any(fx.spec is g.FINAL_CUT for fx in game.effects) or game.last_result.name == 'THOUSAND CUTS')
+        self.assertGreater(p.invulnerable, 0)
+
+    def test_dragon_charge_crosses_the_room_twice(self):
+        game = armed(g.SPEAR, [(-7, 0), (1, 0), (9, 8)])
+        p = game.player
+        p.x -= 15
+        x0 = p.x
+        p.meter = 100
+        game.request_attack('musou')
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False])
+        self.assertAlmostEqual(p.x - x0, g.DRAGON_CHARGE.dash)
+        game.set_aim((0, 1))
+        run(game, g.duration(g.DRAGON_CHARGE))
+        self.assertTrue(all(e.hp < 1000 for e in game.enemies))
+
+    def test_earthsplitter_strikes_in_a_star(self):
+        game = armed(g.AXE, [(15, 0), (-15, 0), (0, 16), (0, -16), (10, 10), (12, 4)])
+        game.player.meter = 100
+        game.request_attack('musou')
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True] * 5 + [False])
+        self.assertEqual(sum(fx.spec is g.EARTHSPLITTER for fx in game.effects), 8)
 
     def test_every_weapon_can_clear_a_chamber(self):
         for weapon in g.WEAPONS:
