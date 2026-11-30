@@ -16,6 +16,8 @@ PLAYER_HP = 100
 PLAYER_SPEED = 16.0
 COMBO_WINDOW = 0.55
 ATTACK_BUFFER = 0.2
+ARROW_SPEED = 60.0
+ARROW_STEP = 0.5   # collision substep, smaller than a cell so arrows can't skip a target
 
 ENEMY_COUNT = 30
 ENEMY_GROUPS = 5
@@ -53,10 +55,10 @@ DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
 OPPOSITE = {'N': 'S', 'S': 'N', 'W': 'E', 'E': 'W'}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class AttackSpec:
     name: str
-    shape: str            # 'arc' or 'circle'
+    shape: str            # 'arc', 'circle', 'line' (thrust) or 'arrow' (projectiles)
     reach: float
     half_angle: float     # degrees, arcs only
     damage: int
@@ -68,14 +70,88 @@ class AttackSpec:
     move_factor: float    # movement multiplier while the attack is in progress
     effect_time: float
     hitstop: float
+    kind: str = 'light'   # light | heavy | musou | enemy
+    width: float = 0.0    # half-width of a line, visual units
+    dash: float = 0.0     # player moves this far along the aim (negative = backwards) as it strikes
+    repeat: int = 1       # multi-hit attacks strike this many times...
+    interval: float = 0.0  # ...this far apart
+    arrows: int = 0
+    spread: float = 0.0   # degrees either side of the aim; 360 fires a full ring
+    pierce: bool = False
+
+
+@dataclass(frozen=True)
+class Weapon:
+    name: str
+    lights: tuple     # light-attack combo chain
+    finishers: tuple  # finishers[n] is the heavy used after n lights; finishers[0] is the plain heavy
+    musou: AttackSpec
+
+    @property
+    def heavy(self):
+        return self.finishers[0]
 
 
 LIGHT_1 = AttackSpec('Light', 'arc', 6.5, 50, 12, 2.5, 0.35, 0.0, 0.16, 0.6, 0.6, 0.16, 0.0)
 LIGHT_2 = AttackSpec('Combo 2', 'arc', 8.0, 75, 18, 4.5, 0.5, 0.0, 0.30, 0.8, 0.5, 0.2, 0.03)
-HEAVY = AttackSpec('Heavy', 'arc', 11.5, 70, 26, 10.0, 0.9, 0.2, 0.55, 1.0, 0.25, 0.3, 0.08)
-MUSOU = AttackSpec('MUSOU', 'circle', 19.0, 180, 90, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15)
+LIGHT_3 = AttackSpec('Combo 3', 'arc', 8.5, 100, 22, 6.0, 0.6, 0.0, 0.34, 0.9, 0.5, 0.22, 0.04)
+HEAVY = AttackSpec('Heavy', 'arc', 11.5, 70, 26, 10.0, 0.9, 0.2, 0.55, 1.0, 0.25, 0.3, 0.08, kind='heavy')
+RISING_GALE = AttackSpec('Rising Gale', 'circle', 7.5, 180, 24, 7.0, 1.0, 0.12, 0.5, 1.0, 0.3, 0.3, 0.06,
+                         kind='heavy')
+DASH_STRIKE = AttackSpec('Dash Strike', 'line', 10.0, 0, 38, 9.0, 1.0, 0.1, 0.5, 1.2, 0.0, 0.25, 0.08,
+                         kind='heavy', width=2.2, dash=7.0)
+WHIRLWIND = AttackSpec('Whirlwind', 'circle', 8.0, 180, 20, 1.5, 0.9, 0.1, 0.45, 0.6, 0.5, 0.18, 0.03,
+                       kind='heavy', repeat=4, interval=0.15)
+MUSOU = AttackSpec('MUSOU', 'circle', 19.0, 180, 90, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15, kind='musou')
 
-COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0)
+THRUST = AttackSpec('Thrust', 'line', 10.0, 0, 15, 3.0, 0.35, 0.0, 0.15, 0.6, 0.7, 0.14, 0.0, width=0.9)
+LUNGE = AttackSpec('Lunge', 'line', 13.0, 0, 26, 5.5, 0.55, 0.05, 0.30, 0.9, 0.4, 0.2, 0.03,
+                   width=1.1, dash=3.0)
+SKEWER = AttackSpec('Skewer', 'line', 18.0, 0, 34, 9.0, 0.9, 0.25, 0.5, 1.0, 0.25, 0.3, 0.08,
+                    kind='heavy', width=2.2)
+SPEAR_SWEEP = AttackSpec('Sweep', 'arc', 10.0, 160, 22, 6.0, 0.85, 0.1, 0.45, 1.0, 0.3, 0.25, 0.05, kind='heavy')
+FLURRY = AttackSpec('Flurry', 'line', 11.0, 0, 12, 1.0, 0.5, 0.05, 0.35, 0.4, 0.2, 0.1, 0.02,
+                    kind='heavy', width=1.6, repeat=6, interval=0.08)
+POLE_VAULT = AttackSpec('Pole Vault', 'circle', 7.5, 180, 36, 11.0, 1.2, 0.25, 0.55, 1.3, 0.0, 0.3, 0.1,
+                        kind='heavy', dash=8.0)
+DRAGON_LANCE = AttackSpec('DRAGON LANCE', 'line', 60.0, 0, 100, 18.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15,
+                          kind='musou', width=7.0)
+
+CHOP = AttackSpec('Chop', 'arc', 7.5, 65, 20, 5.5, 0.6, 0.12, 0.32, 1.0, 0.4, 0.2, 0.04)
+CLEAVE = AttackSpec('Cleave', 'arc', 8.5, 110, 28, 8.0, 0.85, 0.15, 0.5, 1.2, 0.3, 0.25, 0.06)
+OVERHEAD = AttackSpec('Overhead', 'arc', 9.0, 45, 40, 10.0, 1.0, 0.2, 0.55, 1.4, 0.2, 0.25, 0.08)
+CYCLONE = AttackSpec('Cyclone', 'circle', 8.5, 180, 22, 2.5, 0.9, 0.15, 0.55, 0.9, 0.6, 0.22, 0.05,
+                     kind='heavy', repeat=3, interval=0.22)
+AXE_THROW = AttackSpec('Axe Throw', 'arrow', 28.0, 0, 45, 8.0, 1.0, 0.2, 0.55, 1.2, 0.3, 0.0, 0.06,
+                       kind='heavy', width=0.5, arrows=1, pierce=True)
+FISSURE = AttackSpec('Fissure', 'line', 26.0, 0, 55, 12.0, 1.2, 0.45, 0.75, 1.4, 0.0, 0.4, 0.12,
+                     kind='heavy', width=2.5)
+EARTHSHAKER = AttackSpec('Earthshaker', 'circle', 10.5, 180, 40, 13.0, 1.2, 0.45, 0.75, 1.5, 0.1, 0.35, 0.12,
+                         kind='heavy')
+CATACLYSM = AttackSpec('CATACLYSM', 'circle', 22.0, 180, 120, 22.0, 1.6, 0.0, 0.7, 0.0, 0.0, 0.8, 0.18,
+                       kind='musou')
+
+SHOT = AttackSpec('Shot', 'arrow', 32.0, 0, 16, 1.5, 0.25, 0.0, 0.2, 0.5, 0.8, 0.0, 0.0, width=0.5, arrows=1)
+SPREAD = AttackSpec('Spread', 'arrow', 26.0, 0, 13, 2.0, 0.3, 0.0, 0.35, 0.4, 0.7, 0.0, 0.0,
+                    width=0.5, arrows=3, spread=14)
+POWER_SHOT = AttackSpec('Power Shot', 'arrow', 45.0, 0, 40, 7.0, 0.9, 0.35, 0.45, 1.0, 0.3, 0.0, 0.06,
+                        kind='heavy', width=0.5, arrows=1, pierce=True)
+BACKSTEP_SHOT = AttackSpec('Backstep Shot', 'arrow', 26.0, 0, 14, 3.0, 0.5, 0.05, 0.35, 0.5, 0.0, 0.0, 0.03,
+                           kind='heavy', width=0.5, arrows=5, spread=25, dash=-6.0)
+RAPID_FIRE = AttackSpec('Rapid Fire', 'arrow', 32.0, 0, 14, 1.5, 0.35, 0.05, 0.35, 0.4, 0.3, 0.0, 0.0,
+                        kind='heavy', width=0.5, arrows=2, spread=4, repeat=6, interval=0.08)
+SCATTER_VOLLEY = AttackSpec('Scatter Volley', 'arrow', 30.0, 0, 22, 5.0, 0.9, 0.2, 0.55, 0.6, 0.2, 0.0, 0.05,
+                            kind='heavy', width=0.5, arrows=9, spread=40, pierce=True)
+ARROW_STORM = AttackSpec('ARROW STORM', 'arrow', 34.0, 0, 55, 8.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.1,
+                         kind='musou', width=0.5, arrows=40, spread=360, pierce=True)
+
+SWORD = Weapon('Sword', (LIGHT_1, LIGHT_2, LIGHT_3), (HEAVY, RISING_GALE, DASH_STRIKE, WHIRLWIND), MUSOU)
+SPEAR = Weapon('Spear', (THRUST, THRUST, LUNGE), (SKEWER, SPEAR_SWEEP, FLURRY, POLE_VAULT), DRAGON_LANCE)
+AXE = Weapon('Axe', (CHOP, CLEAVE, OVERHEAD), (EARTHSHAKER, CYCLONE, AXE_THROW, FISSURE), CATACLYSM)
+BOW = Weapon('Bow', (SHOT, SHOT, SPREAD), (POWER_SHOT, BACKSTEP_SHOT, RAPID_FIRE, SCATTER_VOLLEY), ARROW_STORM)
+WEAPONS = (SWORD, SPEAR, AXE, BOW)
+
+COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0, kind='enemy')
 
 
 @dataclass(frozen=True)
@@ -110,8 +186,17 @@ DIRECTION_NAMES = {
 }
 
 
+LINE_POINT_BLANK = 3.0   # lines also hit anything this close, so enemies hugging you are never out of reach
+
+
 def in_area(spec, dx, dy, aim, slack=0.0):
     """slack widens the test for targets with bodies bigger than one cell."""
+    if spec.shape in ('line', 'arrow'):
+        along = dx * aim[0] + dy * aim[1]
+        across = abs(dx * aim[1] - dy * aim[0])
+        if spec.shape == 'line' and math.hypot(dx, dy) <= LINE_POINT_BLANK + slack:
+            return True
+        return -slack <= along <= spec.reach + slack and across <= spec.width + slack
     dist = math.hypot(dx, dy)
     if dist - slack > spec.reach:
         return False
@@ -138,9 +223,13 @@ class Player:
         self.aim_cell = (1, 0)
         self.aim = (1.0, 0.0)
         self.meter = 0.0
+        self.weapon = SWORD
         self.combo_stage = 0
         self.combo_timer = 0.0
         self.current = None
+        self.strike = None
+        self.repeats_left = 0
+        self.repeat_timer = 0.0
         self.startup = 0.0
         self.busy = 0.0
         self.hurt_flash = 0.0
@@ -208,6 +297,29 @@ class Effect:
     t: float = 0.0
 
 
+@dataclass(eq=False)
+class Strike:
+    """Results of one attack, gathered until all of its arrows have landed."""
+    spec: AttackSpec
+    pending: int = 0
+    hits: int = 0
+    damage: int = 0
+    meter: float = 0.0
+    armored: bool = False
+    killed: dict = field(default_factory=dict)
+
+
+@dataclass(eq=False)
+class Projectile:
+    strike: Strike
+    x: float
+    y: float
+    dx: float
+    dy: float
+    travelled: float = 0.0
+    struck: set = field(default_factory=set)
+
+
 @dataclass
 class Floater:
     text: str
@@ -250,6 +362,7 @@ class Game:
         self.room_wave = 0
         self.enemies = []
         self.effects = []
+        self.projectiles = []
         self.floaters = []
         self.log = deque(maxlen=5)
         self.stats = Stats()
@@ -262,6 +375,7 @@ class Game:
         self.last_result = None
         self.move = (0, 0)
         self.buffered = None
+        self.pending_weapon = None
         self.next_enemy_attack = 0.0
         self._damage_log = None
         self.reinforce_timer = 0.0
@@ -328,6 +442,8 @@ class Game:
         self.room = room
         self.room_wave = 0
         self.effects = []
+        for arrow in list(self.projectiles):
+            self._end_projectile(arrow)
         self.floaters = []
         self.reinforce_points = []
         self.buffered = None
@@ -464,6 +580,24 @@ class Game:
     def set_aim(self, cell_dir):
         self.player.set_aim(cell_dir)
 
+    def select_weapon(self, index):
+        if self.state != 'playing' or not 0 <= index < len(WEAPONS):
+            return
+        if WEAPONS[index] is self.player.weapon:
+            self.pending_weapon = None
+            return
+        self.pending_weapon = WEAPONS[index]
+        self._try_switch()
+
+    def _try_switch(self):
+        p = self.player
+        if not self.pending_weapon or p.busy > 0:
+            return
+        p.weapon, self.pending_weapon = self.pending_weapon, None
+        p.combo_stage, p.combo_timer = 0, 0.0
+        self.buffered = None
+        self.add_log(f'Switched to {p.weapon.name}', 'info')
+
     def request_attack(self, kind):
         if self.state != 'playing':
             return
@@ -479,96 +613,146 @@ class Game:
             return
         kind, _ = self.buffered
         self.buffered = None
+        weapon = p.weapon
         if kind == 'light':
-            spec = LIGHT_2 if p.combo_stage == 1 and p.combo_timer > 0 else LIGHT_1
+            continuing = 0 < p.combo_stage < len(weapon.lights) and p.combo_timer > 0
+            stage = p.combo_stage if continuing else 0
+            spec = weapon.lights[stage]
+            p.combo_stage, p.combo_timer = stage + 1, spec.startup + spec.recovery + COMBO_WINDOW
         elif kind == 'heavy':
-            spec = HEAVY
+            spec = self.next_finisher()
+            p.combo_stage, p.combo_timer = 0, 0.0
         else:
             if p.meter < 100:
                 return
-            spec = MUSOU
+            spec = weapon.musou
+            p.combo_stage, p.combo_timer = 0, 0.0
             p.meter = 0.0
-            p.invulnerable = spec.effect_time + spec.recovery
+            p.invulnerable = max(p.invulnerable, spec.startup + spec.effect_time + spec.recovery)
         self._start_attack(spec)
+
+    def next_finisher(self):
+        p = self.player
+        stage = p.combo_stage if p.combo_timer > 0 else 0
+        return p.weapon.finishers[min(stage, len(p.weapon.finishers) - 1)]
 
     def _start_attack(self, spec):
         p = self.player
         p.current = spec
         p.startup = spec.startup
-        p.busy = spec.startup + spec.recovery
-        if spec is LIGHT_1:
-            p.combo_stage, p.combo_timer = 1, spec.recovery + COMBO_WINDOW
-        elif spec is LIGHT_2:
-            p.combo_stage, p.combo_timer = 2, 0.0
-        else:
-            p.combo_stage, p.combo_timer = 0, 0.0
+        p.busy = spec.startup + (spec.repeat - 1) * spec.interval + spec.recovery
+        p.strike = Strike(spec, pending=spec.repeat)
+        p.repeats_left = spec.repeat
+        p.repeat_timer = 0.0
         if spec.startup <= 0:
             self._strike(spec)
 
     # --------------------------------------------------------------- combat
 
     def _strike(self, spec):
+        """One hit of the current attack (multi-hit attacks call this repeatedly)."""
         p = self.player
-        hits = kills = damage = 0
-        killed = {}
-        meter = 0.0
-        armored = False
+        strike = p.strike
+        p.repeats_left -= 1
+        p.repeat_timer = spec.interval
+        # Lines start from the player's cell centre so a horizontal thrust stays on one row.
+        # A dashing line hits everything along the path from where the dash started.
+        ox, oy = cell_center(p.x, p.y) if spec.shape == 'line' else (p.x, p.y)
+        if spec.dash:
+            p.x, p.y = self.clamp(p.x + p.aim[0] * spec.dash, p.y + p.aim[1] * spec.dash)
+            if spec.shape != 'line':
+                ox, oy = p.x, p.y
+        if spec.kind == 'heavy':
+            self.flash, self.flash_kind = 0.12, 'heavy'
+        elif spec.kind == 'musou':
+            self.flash, self.flash_kind = spec.effect_time, 'musou'
+        if spec.shape == 'arrow':
+            self._fire(strike)
+            self._phase_done(strike)
+            return
+
         for e in self.enemies:
             if not e.alive:
                 continue
             ex, ey = cell_center(e.x, e.y)
-            dx, dy = ex - p.x, ey - p.y
+            dx, dy = ex - ox, ey - oy
             if not in_area(spec, dx, dy, p.aim, e.kind.radius - INFANTRY.radius):
                 continue
-            dealt = min(spec.damage, e.hp)
-            e.hp -= spec.damage
-            damage += dealt
-            hits += 1
             radial = normalize(dx, dy) if math.hypot(dx, dy) > 0.1 else p.aim
             if spec.shape == 'arc':
                 direction = normalize(radial[0] + p.aim[0] * 0.8, radial[1] + p.aim[1] * 0.8)
+            elif spec.shape == 'line':
+                direction = p.aim
             else:
                 direction = radial
-            if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger):
-                armored = True
-            e.flash = 0.15
-            meter += spec.meter_per_hit
-            if e.hp <= 0:
-                e.alive = False
-                e.corpse = CORPSE_TIME
-                kills += 1
-                killed[e.kind.name] = killed.get(e.kind.name, 0) + 1
-                meter += e.kind.meter_on_kill
+            self._hit(strike, e, direction)
 
+        stage = p.combo_stage if spec.kind == 'light' else p.repeats_left + 1
+        self.effects.append(Effect(spec, ox, oy, p.aim, -1 if stage % 2 == 0 else 1))
+        self._phase_done(strike)
+
+    def _phase_done(self, strike):
+        strike.pending -= 1
+        if strike.pending == 0:
+            self._resolve(strike)
+
+    def _fire(self, strike):
+        p, spec = self.player, strike.spec
+        x, y = cell_center(p.x, p.y)
+        base = math.atan2(p.aim[1], p.aim[0])
+        if spec.spread >= 360:
+            angles = [base + 2 * math.pi * i / spec.arrows for i in range(spec.arrows)]
+        elif spec.arrows > 1:
+            angles = [base + math.radians(spec.spread) * (2 * i / (spec.arrows - 1) - 1) for i in range(spec.arrows)]
+        else:
+            angles = [base]
+        strike.pending += len(angles)
+        for a in angles:
+            self.projectiles.append(Projectile(strike, x, y, math.cos(a), math.sin(a)))
+
+    def _hit(self, strike, e, direction):
+        spec, s = strike.spec, self.stats
+        dealt = min(spec.damage, e.hp)
+        strike.damage += dealt
+        strike.hits += 1
+        s.damage_dealt += dealt
+        s.hits += 1
+        e.hp -= spec.damage
+        if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger):
+            strike.armored = True
+        e.flash = 0.15
+        strike.meter += spec.meter_per_hit
+        if strike.hits == 1:
+            self.hitstop = max(self.hitstop, spec.hitstop)
+        if e.hp <= 0:
+            e.alive = False
+            e.corpse = CORPSE_TIME
+            strike.killed[e.kind.name] = strike.killed.get(e.kind.name, 0) + 1
+            strike.meter += e.kind.meter_on_kill
+            s.defeated += 1
+            s.veterans += e.kind is VETERAN
+            s.commanders += e.kind is COMMANDER
+
+    def _resolve(self, strike):
+        p, spec = self.player, strike.spec
+        hits, damage, killed = strike.hits, strike.damage, strike.killed
+        kills = sum(killed.values())
         was_full = p.meter >= 100
-        if spec is not MUSOU or killed.get('commander'):
-            p.meter = min(100.0, p.meter + meter)
+        if spec.kind != 'musou' or killed.get('commander'):
+            p.meter = min(100.0, p.meter + strike.meter)
         s = self.stats
         s.attacks += 1
-        s.hits += hits
         s.best_hits = max(s.best_hits, hits)
-        s.damage_dealt += damage
-        s.defeated += kills
-        s.veterans += killed.get('veteran', 0)
-        s.commanders += killed.get('commander', 0)
-        if spec is MUSOU:
+        if spec.kind == 'musou':
             s.musou_used += 1
         self.last_result = AttackResult(spec.name, hits, kills, damage)
 
-        sweep = -1 if spec is LIGHT_2 else 1
-        self.effects.append(Effect(spec, p.x, p.y, p.aim, sweep))
-        if hits:
-            self.hitstop = max(self.hitstop, spec.hitstop)
-        if spec is HEAVY:
-            self.flash, self.flash_kind = 0.12, 'heavy'
-        elif spec is MUSOU:
-            self.flash, self.flash_kind = spec.effect_time, 'musou'
-
-        style = {'Light': 'light', 'Combo 2': 'light', 'Heavy': 'heavy', 'MUSOU': 'musou'}[spec.name]
+        style = spec.kind
+        armored = strike.armored
         if hits:
             self.add_log(f'{spec.name}: {hits} hit, {damage} dmg', style)
             label = f'{hits} HIT' + ('S' if hits > 1 else '') + ('!' if hits >= 5 else '')
-            if spec is MUSOU:
+            if spec.kind == 'musou':
                 label = f'MUSOU x{hits}!'
             self.floaters.append(Floater(label, p.x, p.y - ASPECT * 1.5, style))
         else:
@@ -613,13 +797,15 @@ class Game:
             return
         self.time += dt
         self._update_player(dt)
+        self._update_projectiles(dt)
         if self.hitstop > 0:
             self.hitstop -= dt
         else:
             self._update_enemies(dt)
         self._update_reinforcements(dt)
         self.enemies = [e for e in self.enemies if e.alive or e.corpse > 0 or e.kbx or e.kby]
-        if not self.room.claimed and not self.alive_enemies() and not self.reinforce_points:
+        if not self.room.claimed and not self.alive_enemies() and not self.reinforce_points \
+                and not self.projectiles:
             self._claim_room()
 
     def _update_effects(self, dt):
@@ -638,19 +824,22 @@ class Game:
         p.hurt_flash = max(0.0, p.hurt_flash - dt)
         p.invulnerable = max(0.0, p.invulnerable - dt)
         p.combo_timer = max(0.0, p.combo_timer - dt)
-        if p.combo_stage == 1 and p.combo_timer <= 0:
+        if p.combo_timer <= 0:
             p.combo_stage = 0
 
         if p.current and p.startup > 0:
             p.startup -= dt
             if p.startup <= 0:
                 self._strike(p.current)
+        elif p.current and p.repeats_left > 0:
+            p.repeat_timer -= dt
+            if p.repeat_timer <= 0:
+                self._strike(p.current)
         if p.busy > 0:
             p.busy -= dt
             if p.busy <= 0:
                 p.current = None
-                if p.combo_stage == 2:
-                    p.combo_stage = 0
+        self._try_switch()
 
         if self.buffered:
             kind, remaining = self.buffered
@@ -671,6 +860,40 @@ class Game:
                 self.enter_room((room.gx, room.gy), via=side)
                 return
         p.x, p.y = self.clamp(nx, ny)
+
+    def _update_projectiles(self, dt):
+        for arrow in list(self.projectiles):
+            spec = arrow.strike.spec
+            steps = max(1, math.ceil(ARROW_SPEED * dt / ARROW_STEP))
+            step = ARROW_SPEED * dt / steps
+            for _ in range(steps):
+                arrow.x += arrow.dx * step
+                arrow.y += arrow.dy * step
+                arrow.travelled += step
+                if arrow.travelled > spec.reach or not (0 <= arrow.x < self.width and 0 <= arrow.y < self.max_y + ASPECT):
+                    self._end_projectile(arrow)
+                    break
+                target = self._arrow_target(arrow)
+                if target:
+                    arrow.struck.add(target)
+                    self._hit(arrow.strike, target, (arrow.dx, arrow.dy))
+                    if not spec.pierce:
+                        self._end_projectile(arrow)
+                        break
+
+    def _arrow_target(self, arrow):
+        for e in self.enemies:
+            if not e.alive or e in arrow.struck:
+                continue
+            slack = e.kind.radius - INFANTRY.radius
+            ex, ey = cell_center(e.x, e.y)
+            if abs(arrow.x - ex) <= 0.55 + slack and abs(arrow.y - ey) <= ASPECT / 2 + 0.05 + slack:
+                return e
+        return None
+
+    def _end_projectile(self, arrow):
+        self.projectiles.remove(arrow)
+        self._phase_done(arrow.strike)
 
     def _apply_knockback(self, e, dt):
         if not (e.kbx or e.kby):

@@ -13,6 +13,7 @@ MOVE_KEYS = {'w': (0, -1), 'a': (-1, 0), 's': (0, 1), 'd': (1, 0)}
 AIM_KEYS = {curses.KEY_UP: (0, -1), curses.KEY_LEFT: (-1, 0),
             curses.KEY_DOWN: (0, 1), curses.KEY_RIGHT: (1, 0)}
 ACTIONS = {' ': 'light', 'h': 'heavy', 'm': 'musou', 'q': 'quit', 'r': 'restart'}
+WEAPON_KEYS = {'1': 0, '2': 1, '3': 2, '4': 3}
 
 HOLD_WINDOW = 0.14
 RUN_GAP = 0.8
@@ -50,6 +51,8 @@ class InputHandler:
                 self.move_run_start[name] = now
             self.move_last[name] = now
             return []
+        if name in WEAPON_KEYS:
+            return [('weapon', WEAPON_KEYS[name])]
         if name in ACTIONS:
             return [(ACTIONS[name], None)]
         return []

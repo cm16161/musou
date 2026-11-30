@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, VETERAN, in_area
+from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, PLAYER_HP, VETERAN, WEAPONS, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -15,6 +15,15 @@ AIM_GLYPHS = {
     (0, -1): '|', (0, 1): '|', (1, 0): '-', (-1, 0): '-',
     (1, -1): '/', (-1, 1): '/', (1, 1): '\\', (-1, -1): '\\',
 }
+
+KIND_STYLES = {'light': 'light', 'heavy': 'heavy', 'musou': 'musou', 'enemy': 'hurt'}
+
+
+def direction_glyph(dx, dy):
+    """Line glyph closest to a direction given in visual units."""
+    angle = math.degrees(math.atan2(dy, dx)) % 180
+    return '-' if angle < 22.5 or angle >= 157.5 else '\\' if angle < 67.5 else '|' if angle < 112.5 else '/'
+
 
 STYLES = {
     # name: (fg, extra attrs)
@@ -102,6 +111,7 @@ class Renderer:
             self._doors(game)
             self._effects(game)
             self._entities(game)
+            self._projectiles(game)
             self._floaters(game)
             self._hud(game, game.width + 3)
             if game.state != 'playing' and game.end_delay <= 0:
@@ -125,7 +135,7 @@ class Renderer:
         for r in range(1, h + 1):
             self.put(r, 0, '#', style, extra)
             self.put(r, w + 1, '#', style, extra)
-        if game.flash > MUSOU.effect_time - 0.12 and game.flash_kind == 'musou':
+        if game.flash > game.player.weapon.musou.effect_time - 0.12 and game.flash_kind == 'musou':
             for r in range(1, h + 1):
                 self.put(r, 1, ' ' * w, 'musou', curses.A_REVERSE)
 
@@ -158,17 +168,21 @@ class Renderer:
 
     def _effects(self, game):
         p = game.player
-        if p.current is HEAVY and p.startup > 0:
-            for col, row, dx, dy in self._effect_cells(game, p.x, p.y, HEAVY.reach):
-                if in_area(HEAVY, dx, dy, p.aim) and (col + row) % 2 == 0:
+        charging = p.current
+        if charging and charging.kind == 'heavy' and p.startup > 0 and not (charging.dash and charging.shape != 'line'):
+            ox, oy = (p.x, p.y) if charging.shape in ('arc', 'circle') else self._cell_centre(p)
+            for col, row, dx, dy in self._effect_cells(game, ox, oy, charging.reach):
+                if in_area(charging, dx, dy, p.aim) and (col + row) % 2 == 0:
                     self.put(row + 1, col + 1, '.', 'heavy', curses.A_DIM)
 
         for fx in game.effects:
             spec = fx.spec
             progress = fx.t / spec.effect_time
-            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou',
-                     COMMANDER_SLAM: 'hurt'}[spec]
-            extra = curses.A_BOLD if spec in (LIGHT_2, COMMANDER_SLAM) else 0
+            style = KIND_STYLES[spec.kind]
+            extra = curses.A_BOLD if fx.sweep < 0 or spec is COMMANDER_SLAM else 0
+            if spec.shape == 'line':
+                self._thrust(game, fx, progress, style)
+                continue
             for col, row, dx, dy in self._effect_cells(game, fx.x, fx.y, spec.reach):
                 dist = math.hypot(dx, dy)
                 if not in_area(spec, dx, dy, fx.aim):
@@ -180,7 +194,7 @@ class Renderer:
                         glyph = '*'
                     elif dist < radius and (col * 7 + row * 3 + self.frame) % 5 == 0:
                         glyph = '+'
-                elif spec is HEAVY:
+                elif spec.kind == 'heavy':
                     if dist <= spec.reach * min(1.0, progress * 3.5):
                         glyph = '*' if progress < 0.65 else '.'
                 else:
@@ -193,6 +207,31 @@ class Renderer:
                         glyph = '*'
                 if glyph:
                     self.put(row + 1, col + 1, glyph, style, extra)
+
+    @staticmethod
+    def _cell_centre(p):
+        return int(p.x) + 0.5, (int(p.y / ASPECT) + 0.5) * ASPECT
+
+    def _thrust(self, game, fx, progress, style):
+        spec = fx.spec
+        head = spec.reach * min(1.0, progress * 3.0)
+        shaft = direction_glyph(*fx.aim)
+        for col, row, dx, dy in self._effect_cells(game, fx.x, fx.y, spec.reach + spec.width):
+            if not in_area(spec, dx, dy, fx.aim):
+                continue
+            along = dx * fx.aim[0] + dy * fx.aim[1]
+            if along > head or along < 0.5:
+                continue
+            if spec.kind == 'musou':
+                glyph = '*' if head - along < 3 or (col * 7 + row * 3 + self.frame) % 4 == 0 else '='
+            else:
+                glyph = '*' if head - along < 1.5 and progress < 0.5 else shaft
+            self.put(row + 1, col + 1, glyph, style, curses.A_BOLD if progress < 0.5 else 0)
+
+    def _projectiles(self, game):
+        for arrow in game.projectiles:
+            style = KIND_STYLES[arrow.strike.spec.kind]
+            self.cell(game, arrow.x, arrow.y, direction_glyph(arrow.dx, arrow.dy), style, curses.A_BOLD)
 
     def _entities(self, game):
         p = game.player
@@ -288,23 +327,44 @@ class Renderer:
         y += 1
         line(f'Aim   {p.aim_name:<2} {AIM_GLYPHS[p.aim_cell]}', 'aim', curses.A_BOLD)
 
-        if p.current is HEAVY and p.startup > 0:
-            action, style = 'HEAVY (charging)', 'heavy'
+        if p.current and p.startup > 0:
+            action, style = f'{p.current.name} (charging)', KIND_STYLES[p.current.kind]
         elif p.current:
-            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou'}[p.current]
-            action = f'{p.current.name} (recovering)'
+            action, style = f'{p.current.name} (recovery)', KIND_STYLES[p.current.kind]
         else:
             action, style = 'Ready', 'info'
-        self.put(y, x + 11, action, style)
+        if len(action) > HUD_WIDTH - 11:
+            action = p.current.name
+        self.put(y, x + 11, action[:HUD_WIDTH - 11], style)
+        y += 1
+        line('Wpn')
+        col = x + 6
+        for i, weapon in enumerate(WEAPONS, start=1):
+            current = weapon is p.weapon
+            pending = weapon is game.pending_weapon
+            label = f'{i} {weapon.name}'
+            self.put(y, col, label, 'player' if current else 'light' if pending else 'dim',
+                     curses.A_REVERSE if current else 0)
+            col += len(label) + 1
         y += 1
         line('Combo ')
-        stage1 = 'light' if p.combo_stage >= 1 else 'dim'
-        stage2 = 'light' if p.combo_stage == 2 else 'dim'
-        self.put(y, x + 6, '[1]', stage1, curses.A_BOLD if p.combo_stage == 1 else 0)
-        self.put(y, x + 9, ' > ', 'dim')
-        self.put(y, x + 12, '[2]', stage2, curses.A_BOLD)
-        if p.combo_stage == 1 and p.combo_timer > 0:
-            self.put(y, x + 16, '~' * int(p.combo_timer * 12), 'light')
+        chain = len(p.weapon.lights)
+        col = x + 6
+        for stage in range(1, chain + 1):
+            done = p.combo_stage >= stage
+            self.put(y, col, f'[{stage}]', 'light' if done else 'dim', curses.A_BOLD if p.combo_stage == stage else 0)
+            col += 3
+            if stage < chain:
+                self.put(y, col, '>', 'dim')
+                col += 1
+        if p.combo_stage and p.combo_timer > 0:
+            self.put(y, col + 1, '~' * min(x + HUD_WIDTH - col - 1, int(p.combo_timer * 12)), 'light')
+        y += 1
+        finisher = game.next_finisher()
+        stage = p.weapon.finishers.index(finisher) + 1
+        line('  H > ', 'dim')
+        self.put(y, x + 6, f'C{stage} {finisher.name}', 'heavy' if stage > 1 else 'dim',
+                 curses.A_BOLD if stage > 1 else 0)
         y += 1
 
         room = game.room
@@ -346,7 +406,7 @@ class Renderer:
 
         line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
         y += 1
-        for text in ('WASD move   arrows aim',
+        for text in ('WASD move  arrows aim  1-4 weapon',
                      'SPACE light  H heavy  M musou',
                      'e/v/{C} infantry/vet/boss  Q quit'):
             line(text)

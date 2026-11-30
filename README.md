@@ -22,6 +22,30 @@ you are (`@`), hostile chambers (`C`) and claimed ones (`O`).
 5. Each claimed chamber makes the next garrison and boss tougher, with one more
    Veteran. Claim all 8 to win. The run ends if you fall.
 
+## Weapons and combos
+
+Press 1-4 to switch weapons. A switch during an attack takes effect once the
+attack finishes, and it resets the combo.
+
+Every weapon has a 3-hit light chain (Space, Space, Space). Pressing H ends the
+chain with a **finisher** that depends on how many lights came before it, so
+there are four heavies per weapon: C1 = H, C2 = Space H, C3 = Space Space H,
+C4 = Space Space Space H. The combo stays open for about half a second after
+each light, and the HUD line `H >` shows which finisher H will do right now.
+
+| | Sword | Spear | Axe | Bow |
+|---|---|---|---|---|
+| Lights | 3 arc slashes, each wider | Thrust, Thrust, Lunge: thin lines with the longest melee reach (anything touching you is also hit); the Lunge carries you forward | Chop, Cleave, Overhead: slow but heavy hits with big knockback that interrupt Veterans | Shot, Shot, Spread: arrows fly across the room and stop at the first enemy |
+| C1: H | Heavy: wide, long arc | Skewer: long, thick thrust | Earthshaker: slam all around you after a long wind-up | Power Shot: a drawn arrow that pierces everything in its path |
+| C2: Space H | Rising Gale: burst all around you | Sweep: a 320-degree swing | Cyclone: spin 3 times | Backstep Shot: leap back 6 and fire 5 arrows in a fan |
+| C3: Space Space H | Dash Strike: dash 7 forward, hitting everything along the way | Flurry: 6 rapid thrusts | Axe Throw: a piercing thrown axe | Rapid Fire: 6 quick pairs of arrows |
+| C4: Space x3, H | Whirlwind: spin 4 times | Pole Vault: vault 8 forward and slam on landing | Fissure: a long, wide shockwave down the aim line | Scatter Volley: 9 piercing arrows in a cone |
+| Musou: M | Ring around you | Dragon Lance: a broad beam across the room | Cataclysm: the biggest ring | Arrow Storm: a ring of 40 piercing arrows |
+
+The Sword and Axe clear crowds most easily. The Spear rewards lining enemies
+up. The Bow is weak up close, so keep moving: Backstep Shot (C2) helps you
+escape.
+
 ## Enemies
 
 | Enemy | Glyph | Notes |
@@ -51,8 +75,9 @@ python3 -m unittest discover tests
 |---|---|
 | W A S D | Move (hold two for diagonals) |
 | Arrow keys | Aim (tap two together for diagonals, e.g. Up+Right = up-right) |
-| Space | Light attack; press again quickly for the Combo 2 finisher |
-| H | Heavy attack (short wind-up, long reach, big knockback) |
+| 1 2 3 4 | Switch weapon: Sword, Spear, Axe, Bow |
+| Space | Light attack; press up to 3 times in a row for a combo |
+| H | Heavy attack; after 1-3 lights, a combo finisher instead |
 | M | Musou attack (needs a full meter) |
 | R | Restart after victory or defeat |
 | Q | Quit |
@@ -78,10 +103,12 @@ makes movement feel smoother.
 | `X` | Defeated |
 | `!` blinking at the edge | Reinforcements about to arrive |
 | `*` | Attack area (yellow = light, red = heavy, cyan = Musou) |
+| `- \| / \` away from `@` | Spear thrust, or an arrow in flight |
+| dim red `.` around `@` | Your heavy attack winding up |
 
 ## Layout
 
-- `musou/game.py`: simulation (player, enemies, attacks, combat log, stats). No curses here; all tuning constants are at the top.
+- `musou/game.py`: simulation (player, weapons, arrows, enemies, combat log, stats). No curses here; all tuning constants are at the top.
 - `musou/input.py`: key handling, held-key emulation and diagonal chords.
 - `musou/render.py`: curses battlefield, HUD and end screens.
 - `musou/__main__.py`: fixed 30 FPS loop.

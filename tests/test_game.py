@@ -91,21 +91,23 @@ class Attacks(unittest.TestCase):
         game.request_attack('light')
         self.assertLess(game.enemies[0].hp, g.ENEMY_HP)
 
-    def test_two_stage_combo_and_reset(self):
+    def test_three_stage_combo_and_reset(self):
         game = arena([(3, 0)])
         game.enemies[0].hp = 999
         game.request_attack('light')
         self.assertIs(game.player.current, g.LIGHT_1)
         self.assertEqual(game.player.combo_stage, 1)
-        game.request_attack('light')  # buffered during recovery
-        for _ in range(10):
-            game.update(DT)
-            if game.player.current is g.LIGHT_2:
-                break
-        self.assertIs(game.player.current, g.LIGHT_2)
-        self.assertEqual(game.player.combo_stage, 2)
+        for stage, spec in ((2, g.LIGHT_2), (3, g.LIGHT_3)):
+            run(game, game.player.busy - 0.1)
+            game.request_attack('light')  # buffered during recovery
+            for _ in range(15):
+                game.update(DT)
+                if game.player.current is spec:
+                    break
+            self.assertIs(game.player.current, spec)
+            self.assertEqual(game.player.combo_stage, stage)
         wait_until_ready(game)
-        game.update(DT)
+        run(game, g.COMBO_WINDOW + 0.1)
         self.assertEqual(game.player.combo_stage, 0)
 
         game.request_attack('light')
@@ -467,6 +469,150 @@ class Rooms(unittest.TestCase):
         self.assertEqual(game.stats.rooms_claimed, 8)
 
 
+
+def armed(weapon, positions):
+    game = arena(positions)
+    game.select_weapon(g.WEAPONS.index(weapon))
+    for e in game.enemies:
+        e.hp = e.max_hp = 1000
+    return game
+
+
+class Weapons(unittest.TestCase):
+    def test_switching_waits_for_attack_to_finish(self):
+        game = arena([(30, 0)])
+        game.request_attack('heavy')
+        game.select_weapon(1)
+        self.assertIs(game.player.weapon, g.SWORD)
+        self.assertIs(game.pending_weapon, g.SPEAR)
+        wait_until_ready(game)
+        game.update(DT)
+        self.assertIs(game.player.weapon, g.SPEAR)
+        self.assertEqual(game.player.combo_stage, 0)
+
+    def test_spear_thrust_is_long_and_thin(self):
+        game = armed(g.SPEAR, [(3, 0), (9, 0), (4, 2), (4, -2)])
+        game.request_attack('light')
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False, False])
+        self.assertGreater(g.THRUST.reach, g.LIGHT_1.reach)
+
+    def test_spear_combo_has_three_stages_and_lunges(self):
+        game = armed(g.SPEAR, [(40, 0)])
+        start = game.player.x
+        for expected in (g.THRUST, g.THRUST, g.LUNGE):
+            game.request_attack('light')
+            for _ in range(g.FPS):
+                if game.player.current is expected and game.player.startup <= 0:
+                    break
+                game.update(DT)
+            self.assertIs(game.player.current, expected)
+            wait_until_ready(game)
+        self.assertGreater(game.player.x - start, g.LUNGE.dash - 0.5)
+        game.request_attack('light')
+        self.assertIs(game.player.current, g.THRUST, 'a full chain starts over')
+
+    def test_axe_hits_wider_and_harder(self):
+        game = armed(g.AXE, [(4, 0), (3, 4), (3, -4)])
+        game.request_attack('light')
+        run(game, g.CHOP.startup + DT)
+        self.assertEqual(game.last_result.hits, 3)
+        self.assertGreater(g.CHOP.damage, g.LIGHT_1.damage)
+        self.assertGreater(g.CHOP.knockback, g.LIGHT_1.knockback)
+        self.assertGreater(g.CHOP.recovery, g.LIGHT_1.recovery)
+        self.assertGreater(g.CLEAVE.half_angle, g.LIGHT_2.half_angle)
+
+    def test_heavy_after_n_lights_picks_finisher_n(self):
+        for weapon in g.WEAPONS:
+            self.assertEqual(len(weapon.finishers), len(weapon.lights) + 1)
+            for n, finisher in enumerate(weapon.finishers):
+                game = armed(weapon, [(40, 0)])
+                for _ in range(n):
+                    game.request_attack('light')
+                    wait_until_ready(game)
+                self.assertIs(game.next_finisher(), finisher)
+                game.request_attack('heavy')
+                self.assertIs(game.player.current, finisher, f'{weapon.name} C{n + 1}')
+                self.assertEqual(game.player.combo_stage, 0)
+
+    def test_finisher_window_expires(self):
+        game = armed(g.SWORD, [(40, 0)])
+        game.request_attack('light')
+        wait_until_ready(game)
+        run(game, g.COMBO_WINDOW + 0.1)
+        game.request_attack('heavy')
+        self.assertIs(game.player.current, g.HEAVY)
+
+    def test_multi_hit_finisher_hits_repeatedly_and_logs_once(self):
+        game = armed(g.SWORD, [(4, 0)])
+        game.player.combo_stage, game.player.combo_timer = 3, 1.0
+        game.request_attack('heavy')
+        self.assertIs(game.player.current, g.WHIRLWIND)
+        wait_until_ready(game)
+        self.assertEqual(game.last_result.hits, g.WHIRLWIND.repeat)
+        self.assertEqual(game.stats.attacks, 1)
+        self.assertEqual(1000 - game.enemies[0].hp, g.WHIRLWIND.damage * g.WHIRLWIND.repeat)
+
+    def test_dash_strike_hits_along_its_path(self):
+        game = armed(g.SWORD, [(3, 0), (6, 0), (6, 8)])
+        start = game.player.x
+        game.player.combo_stage, game.player.combo_timer = 2, 1.0
+        game.request_attack('heavy')
+        wait_until_ready(game)
+        self.assertAlmostEqual(game.player.x - start, g.DASH_STRIKE.dash)
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False])
+
+    def test_backstep_shot_retreats(self):
+        game = armed(g.BOW, [(5, 0)])
+        start = game.player.x
+        game.player.combo_stage, game.player.combo_timer = 1, 1.0
+        game.request_attack('heavy')
+        run(game, 1.0)
+        self.assertAlmostEqual(start - game.player.x, -g.BACKSTEP_SHOT.dash)
+        self.assertLess(game.enemies[0].hp, 1000)
+
+    def test_arrow_flies_and_stops_at_first_target(self):
+        game = armed(g.BOW, [(20, 0), (24, 0)])
+        game.request_attack('light')
+        self.assertEqual(len(game.projectiles), 1)
+        self.assertEqual(game.enemies[0].hp, 1000, 'arrow should take time to arrive')
+        run(game, 0.6)
+        self.assertEqual(game.projectiles, [])
+        self.assertEqual([e.hp for e in game.enemies], [1000 - g.SHOT.damage, 1000])
+        self.assertEqual(game.last_result.hits, 1)
+
+    def test_power_shot_pierces(self):
+        game = armed(g.BOW, [(20, 0), (24, 0), (24, 4)])
+        game.request_attack('heavy')
+        run(game, 1.2)
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False])
+
+    def test_arrow_storm_hits_all_around(self):
+        game = armed(g.BOW, [(8, 0), (-8, 0), (0, 10), (0, -10), (6, 6)])
+        game.player.meter = 100
+        game.request_attack('musou')
+        run(game, 1.0)
+        self.assertTrue(all(e.hp < 1000 for e in game.enemies))
+        self.assertEqual(game.stats.musou_used, 1)
+
+    def test_every_weapon_can_clear_a_chamber(self):
+        for weapon in g.WEAPONS:
+            game = battle(seed=2)
+            game.select_weapon(g.WEAPONS.index(weapon))
+            game.player.invulnerable = 1e9
+            for frame in range(120 * g.FPS):
+                if game.room.claimed:
+                    break
+                p = game.player
+                target = min(game.alive_enemies(), key=lambda e: math.hypot(e.x - p.x, e.y - p.y), default=None)
+                if target and frame % 3 == 0:
+                    dx, dy = target.x - p.x, (target.y - p.y) / ASPECT
+                    toward = (round(dx / max(abs(dx), abs(dy), 1e-9)), round(dy / max(abs(dx), abs(dy), 1e-9)))
+                    game.set_aim(toward)
+                    game.set_move((0, 0) if math.hypot(dx, dy) < 3 else toward)
+                    game.request_attack('musou' if p.meter >= 100 else 'heavy' if frame % 30 == 0 else 'light')
+                game.update(DT)
+            self.assertTrue(game.room.claimed, f'{weapon.name} could not clear a chamber')
+
 class Input(unittest.TestCase):
     def test_diagonal_aim_chord(self):
         h = InputHandler()
@@ -476,6 +622,10 @@ class Input(unittest.TestCase):
         # terminal auto-repeat of the last key must not undo the diagonal
         self.assertEqual(h.feed(right, 0.5), [])
         self.assertEqual(h.feed(right, 2.0), [('aim', (1, 0))])
+
+    def test_number_keys_pick_weapons(self):
+        h = InputHandler()
+        self.assertEqual(h.feed(ord('3'), 0.0), [('weapon', 2)])
 
     def test_letter_keys_do_not_aim(self):
         h = InputHandler()

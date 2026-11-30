@@ -43,6 +43,8 @@ def run(scr):
                 if action == 'restart' and game.state != 'playing' and game.end_delay <= 0:
                     game = Game(*field_size(*scr.getmaxyx()))
                     handler = InputHandler()
+                elif action == 'weapon':
+                    game.select_weapon(value)
                 elif action == 'aim':
                     game.set_aim(value)
                 elif action in ('light', 'heavy', 'musou'):
