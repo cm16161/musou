@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, PLAYER_HP, VETERAN, WEAPONS, in_area
+from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -144,12 +144,9 @@ class Renderer:
         arrows = {'N': '^', 'S': 'v', 'W': '<', 'E': '>'}
         for side in game.doors():
             lo, hi = game.door_cells(side)
-            if game.room.claimed:
-                beyond = game.neighbour(side)
-                glyph, style = arrows[side], 'dim' if beyond.claimed else 'hurt'
-                extra = curses.A_BOLD if not beyond.claimed and self.frame % 16 < 8 else 0
-            else:
-                glyph, style, extra = '=', 'heavy', 0
+            beyond = game.neighbour(side)
+            glyph, style = arrows[side], 'kill' if beyond.claimed else 'hurt'
+            extra = curses.A_BOLD if not beyond.claimed and self.frame % 16 < 8 else 0
             for i in range(lo, hi + 1):
                 if side == 'N':
                     self.put(0, i + 1, glyph, style, extra)
@@ -239,9 +236,14 @@ class Renderer:
             for x, y in game.reinforce_points:
                 self.cell(game, x, y, '!', 'hurt', curses.A_REVERSE | curses.A_BOLD)
 
-        for e in game.enemies:
+        for e in game.enemies + game.allies:
             if not e.alive and e.corpse > 0:
                 self.cell(game, e.x, e.y, 'X', 'dead')
+
+        for a in game.allies:
+            if a.alive:
+                glyph = a.kind.windup_glyph if a.state == 'windup' else a.kind.glyph
+                self.cell(game, a.x, a.y, glyph, 'kill', curses.A_REVERSE if a.flash > 0 else 0)
 
         ax, ay = p.aim_cell
         self.cell(game, p.x + ax, p.y + ay * ASPECT, AIM_GLYPHS[p.aim_cell], 'aim', curses.A_BOLD)
@@ -369,12 +371,17 @@ class Renderer:
 
         room = game.room
         if room.claimed:
-            line(f'Room  {room.name} (claimed)'[:HUD_WIDTH], 'kill')
+            line(f'Room  {room.name} (yours)'[:HUD_WIDTH], 'kill')
+        elif room.defending:
+            line(f'Room  {room.name} DEFEND!'[:HUD_WIDTH], 'hurt', curses.A_BOLD)
         else:
             line(f'Room  {room.name}  wave {game.room_wave + 1}'[:HUD_WIDTH], 'hurt')
         y += 1
+        line('Perk  ' + PERK_TEXT[room.perk], 'kill' if room.claimed else 'dim')
+        y += 1
         alive = len(game.alive_enemies())
-        line(f'Alive {alive:2d}   KO {game.stats.defeated}')
+        allies = sum(a.alive for a in game.allies)
+        line(f'Foes {alive:2d}  Allies {allies:2d}')
         if game.reinforce_points:
             self.put(y, x + 20, f'reinf +{game.reinforce_timer:.1f}s', 'hurt', curses.A_BOLD)
         y += 1
@@ -383,7 +390,7 @@ class Renderer:
             line('CMDR  ', 'commander')
             self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
         elif not room.claimed:
-            line('CMDR  defeated - clear the room!', 'kill')
+            line('CMDR  none - clear the room!', 'kill')
         y += 1
         r = game.last_result
         if r:
@@ -408,18 +415,24 @@ class Renderer:
         y += 1
         for text in ('WASD move  arrows aim  1-4 weapon',
                      'SPACE light  H heavy  M musou',
-                     'e/v/{C} infantry/vet/boss  Q quit'):
+                     'a ally  e/v/{C} foes  Q quit'):
             line(text)
             y += 1
 
     def _minimap(self, game, x, y):
-        legend = ['@ you    + camp',
-                  'C hostile chamber',
-                  f'O claimed {game.stats.rooms_claimed}/{game.chambers_total}']
+        assault = game.assault
+        if assault:
+            status, status_style = f'ATTACK IN {assault.timer:.0f}s', 'hurt'
+        else:
+            status, status_style = f'Held {game.held}/{game.chambers_total}', 'kill'
+        legend = [('@ you  + camp  O yours', 'dim'), ('C hostile  ! attacked', 'dim'), (status, status_style)]
+        blink = self.frame % 10 < 5
         for gy in range(3):
             for gx in range(3):
                 room = game.rooms[(gx, gy)]
-                if room is game.room:
+                if assault and room is assault.target and (blink or room is not game.room):
+                    glyph, style, extra = '!', 'hurt', curses.A_REVERSE | curses.A_BOLD
+                elif room is game.room:
                     glyph, style, extra = '@', 'player', curses.A_REVERSE
                 elif (gx, gy) == HOME_ROOM:
                     glyph, style, extra = '+', 'kill', 0
@@ -430,7 +443,7 @@ class Renderer:
                 self.put(y + gy, x + gx * 3, '[', 'dim')
                 self.put(y + gy, x + gx * 3 + 1, glyph, style, extra)
                 self.put(y + gy, x + gx * 3 + 2, ']', 'dim')
-            self.put(y + gy, x + 11, legend[gy], 'dim')
+            self.put(y + gy, x + 11, *legend[gy])
 
     def _overlay(self, game):
         s = game.stats
@@ -440,8 +453,11 @@ class Renderer:
             '*** ALL CHAMBERS CLAIMED ***' if won else '*** DEFEATED ***',
             '',
             f'Time            {minutes}:{seconds:02d}',
-            f'Chambers claimed {s.rooms_claimed:>3}/{game.chambers_total}',
+            f'Chambers held   {game.held:>3}/{game.chambers_total}',
+            f'Chambers lost   {s.rooms_lost:>6}',
+            f'Assaults held   {s.assaults_repelled:>6}',
             f'Enemies defeated {s.defeated:>5}',
+            f'  by allies     {s.ally_kills:>6}',
             f'  veterans      {s.veterans:>6}',
             f'  commanders    {s.commanders:>6}',
             f'Attacks used    {s.attacks:>6}',

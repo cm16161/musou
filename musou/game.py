@@ -48,7 +48,38 @@ ROOM_NAMES = {
     (0, 2): 'South-West Armory', (1, 2): 'South Gate', (2, 2): 'South-East Fort',
 }
 HOME_ROOM = (1, 1)
+ROOM_PERKS = {
+    (0, 0): 'keep', (1, 0): 'gate', (2, 0): 'tower',
+    (0, 1): 'barracks', (1, 1): 'camp', (2, 1): 'barracks',
+    (0, 2): 'armory', (1, 2): 'gate', (2, 2): 'fort',
+}
+PERK_TEXT = {
+    'camp': 'HQ: sends allies next door',
+    'gate': 'halves waves next door',
+    'barracks': '+2 allies in every squad',
+    'armory': 'strips Veteran armour nearby',
+    'keep': 'Commanders nearby +50% dmg',
+    'tower': '+10s warning before attacks',
+    'fort': 'shields your chambers nearby',
+}
 ROOM_CLAIM_HEAL = 40
+GARRISON_REGEN = 0.015   # fraction of max HP regained per second while the player is elsewhere
+ENTRY_CLEARANCE = 8.0    # returning to a garrisoned chamber pushes defenders at least this far from the door
+
+ALLY_FIRST = 2.0
+ALLY_INTERVAL = 12.0
+ALLY_SQUAD = 3
+BARRACKS_SQUAD_BONUS = 2
+ALLY_KNOCKBACK = 0.8
+ALLY_STAGGER = 0.25
+
+ASSAULT_FIRST = 45.0
+ASSAULT_INTERVAL = (40.0, 60.0)
+ASSAULT_RETRY = 5.0
+ASSAULT_WARNING = 20.0
+TOWER_WARNING_BONUS = 10.0
+ASSAULT_SIZE = 18
+KEEP_COMMANDER_DAMAGE = 1.5
 DOOR_HALF_WIDTH = 2    # doorway spans 2*N+1 cells in the top and bottom walls
 DOOR_HALF_HEIGHT = 1   # and 2*N+1 rows in the side walls
 DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
@@ -185,6 +216,8 @@ VETERAN = EnemyType('veteran', 'v', 'V', 110, (3.8, 5.0), 6, 2.8, 3.8, 0.7, (2.4
                     0.45, 0.8, 1.2, 6.0, True)
 COMMANDER = EnemyType('commander', 'C', 'C', 600, (3.4, 3.4), COMMANDER_SLAM.damage, 5.5,
                       COMMANDER_SLAM.reach, 0.9, (2.5, 3.5), 0.12, 1.5, 2.2, 50.0, False)
+ALLY = EnemyType('ally', 'a', 'A', 60, (5.0, 6.0), 8, 2.6, 3.4, 0.4, (1.0, 1.6),
+                 1.0, 0.0, 1.1, 0.0, False)
 
 DIRECTION_NAMES = {
     (0, -1): 'N', (1, -1): 'NE', (1, 0): 'E', (1, 1): 'SE',
@@ -281,15 +314,16 @@ class Enemy:
         self.flash = 0.0
         self.corpse = 0.0
         self.orbit = rng.choice((-1, 1))
+        self.target = None
 
     @property
     def tumbling(self):
         return math.hypot(self.kbx, self.kby) > 3.0
 
-    def knock(self, direction, distance, stagger):
+    def knock(self, direction, distance, stagger, armoured=True):
         """Returns False when armour absorbed the stagger."""
         distance *= self.kind.knockback_taken
-        staggered = stagger >= self.kind.stagger_threshold
+        staggered = stagger >= (self.kind.stagger_threshold if armoured else 0.0)
         if not staggered:
             distance *= 0.5
         self.kbx = direction[0] * distance * KNOCKBACK_DECAY
@@ -300,12 +334,24 @@ class Enemy:
         return staggered
 
 
-@dataclass
+@dataclass(eq=False)
 class Room:
     gx: int
     gy: int
     name: str
+    perk: str
     claimed: bool = False
+    garrison: list = None     # surviving defenders while the player is elsewhere; None until first entered
+    wave: int = 0
+    left_at: float = 0.0
+    defending: bool = False   # an assault arrived while the player was here
+
+
+@dataclass(eq=False)
+class Assault:
+    source: Room
+    target: Room
+    timer: float
 
 
 @dataclass
@@ -366,6 +412,10 @@ class Stats:
     hits: int = 0
     best_hits: int = 0
     rooms_claimed: int = 0
+    rooms_lost: int = 0
+    assaults_repelled: int = 0
+    ally_kills: int = 0
+    allies_lost: int = 0
     veterans: int = 0
     commanders: int = 0
     damage_dealt: int = 0
@@ -379,10 +429,15 @@ class Game:
         self.rng = random.Random(seed)
         self.width, self.height = width, height
         self.player = Player(width / 2, height * ASPECT / 2)
-        self.rooms = {pos: Room(*pos, name, claimed=pos == HOME_ROOM) for pos, name in ROOM_NAMES.items()}
+        self.rooms = {pos: Room(*pos, name, ROOM_PERKS[pos], claimed=pos == HOME_ROOM)
+                      for pos, name in ROOM_NAMES.items()}
         self.room = self.rooms[HOME_ROOM]
         self.room_wave = 0
         self.enemies = []
+        self.allies = []
+        self.support_timer = ALLY_FIRST
+        self.assault = None
+        self.assault_timer = ASSAULT_FIRST
         self.effects = []
         self.projectiles = []
         self.floaters = []
@@ -424,7 +479,7 @@ class Game:
         self.width, self.height = width, height
         p = self.player
         p.x, p.y = self.clamp(p.x, p.y)
-        for e in self.enemies:
+        for e in self.enemies + self.allies:
             e.x, e.y = self.clamp(e.x, e.y)
 
     # ---------------------------------------------------------------- rooms
@@ -433,12 +488,36 @@ class Game:
     def chambers_total(self):
         return len(self.rooms) - 1
 
+    @property
+    def held(self):
+        return sum(r.claimed for r in self.rooms.values()) - 1
+
     def _level(self):
-        return 1 + self.stats.rooms_claimed + self.room_wave
+        return 1 + self.held + self.room_wave
 
     def doors(self):
         return [side for side, (dx, dy) in DOOR_DIRS.items()
                 if (self.room.gx + dx, self.room.gy + dy) in self.rooms]
+
+    def neighbours(self, room):
+        found = (self.rooms.get((room.gx + dx, room.gy + dy)) for dx, dy in DOOR_DIRS.values())
+        return [r for r in found if r]
+
+    def _near(self, room, perk):
+        return any(n.claimed and n.perk == perk for n in self.neighbours(room))
+
+    def _perk_held(self, perk):
+        return sum(r.claimed and r.perk == perk for r in self.rooms.values())
+
+    def _side_towards(self, room, other):
+        return next(s for s, (dx, dy) in DOOR_DIRS.items() if (room.gx + dx, room.gy + dy) == (other.gx, other.gy))
+
+    def has_commander(self, room):
+        if room is self.room:
+            return self.commander() is not None
+        if room.claimed:
+            return False
+        return room.garrison is None or any(e.alive and e.kind is COMMANDER for e in room.garrison)
 
     def door_cells(self, side):
         """First and last cell along the wall that the doorway on `side` covers."""
@@ -452,42 +531,92 @@ class Game:
         dx, dy = DOOR_DIRS[side]
         return self.rooms.get((self.room.gx + dx, self.room.gy + dy))
 
+    def door_point(self, side, inset=1.0):
+        """A point just inside the doorway on `side`."""
+        lo, hi = self.door_cells(side)
+        mid = (lo + hi + 1) / 2
+        x = {'W': inset, 'E': self.max_x - inset}.get(side, mid)
+        y = {'N': inset, 'S': self.max_y - inset}.get(side, mid * ASPECT)
+        return x, y
+
     def enter_room(self, pos, via=None):
         """Move into the room at `pos`. `via` is the wall the player walked out through."""
+        self._leave_room()
         room = self.rooms[pos]
         p = self.player
         if via:
-            side = OPPOSITE[via]
-            lo, hi = self.door_cells(side)
-            mid = (lo + hi + 1) / 2
-            p.x = {'W': 1.0, 'E': self.max_x - 1.0}.get(side, mid)
-            p.y = {'N': 1.0, 'S': self.max_y - 1.0}.get(side, mid * ASPECT)
+            p.x, p.y = self.door_point(OPPOSITE[via])
         self.room = room
-        self.room_wave = 0
+        self.room_wave = room.wave
         self.effects = []
         for arrow in list(self.projectiles):
             self._end_projectile(arrow)
         self.floaters = []
         self.reinforce_points = []
         self.buffered = None
+        self.allies = []
+        self.support_timer = ALLY_FIRST
         if room.claimed:
             self.enemies = []
-            self.add_log(f'Entered {room.name} (claimed)', 'dim')
-        else:
+            self.add_log(f'Entered {room.name} (yours)', 'dim')
+        elif room.garrison is None:
             self.enemies = self._spawn_garrison()
-            self.add_log(f'{room.name}: the doors slam shut!', 'hurt')
+            self.add_log(f'Storming {room.name}!', 'hurt')
             self.flash, self.flash_kind = 0.15, 'heavy'
+        else:
+            self.enemies = room.garrison
+            self._regroup(self.time - room.left_at)
+            self.add_log(f'{room.name}: {len(self.enemies)} regroup', 'hurt')
+
+    def _leave_room(self):
+        room = self.room
+        if room.claimed:
+            return
+        survivors = [e for e in self.enemies if e.alive]
+        for e in survivors:
+            e.state, e.target = 'chase', None
+            e.kbx = e.kby = e.flash = 0.0
+        room.garrison = survivors
+        room.wave = self.room_wave
+        room.left_at = self.time
+        if room.defending:
+            room.defending = False
+            self.stats.rooms_lost += 1
+            self.add_log(f'{room.name} is lost!', 'hurt')
+
+    def _regroup(self, away):
+        """Defenders recover while the player is gone, and fall back from the doorway they come in by."""
+        p = self.player
+        for e in self.enemies:
+            e.hp = min(e.max_hp, e.hp + round(e.max_hp * GARRISON_REGEN * away))
+            e.cooldown = max(e.cooldown, 1.0)
+            dx, dy = e.x - p.x, e.y - p.y
+            if math.hypot(dx, dy) < ENTRY_CLEARANCE:
+                ux, uy = normalize(dx, dy)
+                if ux == uy == 0.0:
+                    ux, uy = normalize(self.width / 2 - p.x, self.height * ASPECT / 2 - p.y)
+                e.x, e.y = self.clamp(p.x + ux * ENTRY_CLEARANCE, p.y + uy * ENTRY_CLEARANCE)
 
     def _claim_room(self):
         room, p = self.room, self.player
         room.claimed = True
+        room.garrison = None
+        room.wave = 0
         self.stats.rooms_claimed += 1
+        if room.defending:
+            room.defending = False
+            self.stats.assaults_repelled += 1
+            self.add_log('ASSAULT REPELLED!', 'musou')
+            banner = 'ASSAULT REPELLED!'
+        else:
+            self.add_log(f'{room.name} CLAIMED! ({self.held}/{self.chambers_total})', 'musou')
+            self.add_log(f'Perk: {PERK_TEXT[room.perk]}', 'info')
+            banner = 'CHAMBER CLAIMED!'
         healed = min(ROOM_CLAIM_HEAL, PLAYER_HP - p.hp)
         p.hp += healed
-        self.add_log(f'{room.name} CLAIMED! ({self.stats.rooms_claimed}/{self.chambers_total})', 'musou')
         if healed:
-            self.add_log(f'Doors open. Rest: +{healed} HP', 'kill')
-        self.floaters.append(Floater('CHAMBER CLAIMED!', p.x, p.y - ASPECT * 2, 'musou', 2.0))
+            self.add_log(f'Rest: +{healed} HP', 'kill')
+        self.floaters.append(Floater(banner, p.x, p.y - ASPECT * 2, 'musou', 2.0))
         self.flash, self.flash_kind = 0.4, 'musou_border'
         if all(r.claimed for r in self.rooms.values()):
             self.state = 'victory'
@@ -503,7 +632,7 @@ class Game:
         else:
             away, spread = math.atan2(cy - p.y, cx - p.x), math.pi
         soldiers = ENEMY_COUNT - 1
-        veterans = set(rng.sample(range(soldiers), min(soldiers, INITIAL_VETERANS + self.stats.rooms_claimed)))
+        veterans = set(rng.sample(range(soldiers), min(soldiers, INITIAL_VETERANS + self.held)))
         enemies = []
         for g in range(ENEMY_GROUPS):
             if spread >= 2 * math.pi:
@@ -549,7 +678,7 @@ class Game:
         boss = self.commander()
         if not self.reinforce_points:
             if boss and alive <= REINFORCE_THRESHOLD:
-                groups = math.ceil((ENEMY_COUNT - alive) / REINFORCE_GROUP)
+                groups = math.ceil(self._wave_size(alive) / REINFORCE_GROUP)
                 self.reinforce_points = [self._edge_point() for _ in range(groups)]
                 self.reinforce_timer = REINFORCE_WARNING
                 self.add_log(f'Wave {self.room_wave + 2}: reinforcements!', 'hurt')
@@ -567,17 +696,113 @@ class Game:
         if healed:
             self.add_log(f'Second wind: +{healed} HP', 'kill')
         level = self._level()
-        remaining = ENEMY_COUNT - alive
-        base, growth, cap = VETERAN_CHANCE
-        veteran_chance = min(cap, base + growth * (level - 1))
+        remaining = self._wave_size(alive)
         for i, (gx, gy) in enumerate(self.reinforce_points):
             count = math.ceil(remaining / (len(self.reinforce_points) - i))
-            for _ in range(count):
-                kind = VETERAN if self.rng.random() < veteran_chance else INFANTRY
-                x, y = self.clamp(gx + self.rng.uniform(-3, 3), gy + self.rng.uniform(-3, 3))
-                self.enemies.append(Enemy(x, y, self.rng, level, kind))
+            self.enemies.extend(self._squad(gx, gy, count, level))
             remaining -= count
         self.reinforce_points = []
+
+    def _wave_size(self, alive):
+        missing = ENEMY_COUNT - alive
+        return math.ceil(missing / 2) if self._near(self.room, 'gate') else missing
+
+    def _squad(self, x, y, count, level, spread=3.0):
+        base, growth, cap = VETERAN_CHANCE
+        veteran_chance = min(cap, base + growth * (level - 1))
+        squad = []
+        for _ in range(count):
+            kind = VETERAN if self.rng.random() < veteran_chance else INFANTRY
+            sx, sy = self.clamp(x + self.rng.uniform(-spread, spread), y + self.rng.uniform(-spread, spread))
+            squad.append(Enemy(sx, sy, self.rng, level, kind))
+        return squad
+
+    # ------------------------------------------------------------ territory
+
+    def _update_support(self, dt):
+        """Claimed chambers next door send squads of allies through their doorways."""
+        if self.room.claimed:
+            return
+        sides = [s for s in self.doors() if self.neighbour(s).claimed]
+        if not sides:
+            return
+        self.support_timer -= dt
+        if self.support_timer > 0:
+            return
+        self.support_timer = ALLY_INTERVAL
+        squad = ALLY_SQUAD + BARRACKS_SQUAD_BONUS * self._perk_held('barracks')
+        room = squad * len(sides) - sum(a.alive for a in self.allies)
+        arrived = 0
+        for side in sides:
+            count = min(squad, room - arrived)
+            if count <= 0:
+                break
+            x, y = self.door_point(side, inset=1.5)
+            for _ in range(count):
+                ax, ay = self.clamp(x + self.rng.uniform(-2, 2), y + self.rng.uniform(-2, 2))
+                ally = Enemy(ax, ay, self.rng, kind=ALLY)
+                ally.cooldown = self.rng.uniform(0.2, 0.8)
+                self.allies.append(ally)
+            arrived += count
+        if arrived:
+            self.add_log(f'Allies arrive (+{arrived})', 'kill')
+
+    def _update_assault(self, dt):
+        """Hostile chambers with a living Commander strike back at claimed chambers next door."""
+        a = self.assault
+        if a is None:
+            if self.held:
+                self.assault_timer -= dt
+                if self.assault_timer <= 0:
+                    self._declare_assault()
+            return
+        if not self.has_commander(a.source) or not a.target.claimed:
+            self.add_log(f'{a.source.name} stands down', 'kill')
+            self._end_assault()
+            return
+        a.timer -= dt
+        if a.timer <= 0:
+            self._launch_assault(a)
+            self._end_assault()
+
+    def _end_assault(self):
+        self.assault = None
+        self.assault_timer = self.rng.uniform(*ASSAULT_INTERVAL)
+
+    def _declare_assault(self):
+        candidates = []
+        for target in self.rooms.values():
+            if not target.claimed or (target.gx, target.gy) == HOME_ROOM or self._near(target, 'fort'):
+                continue
+            for source in self.neighbours(target):
+                if not source.claimed and source is not self.room and self.has_commander(source):
+                    candidates.append((source, target))
+        if not candidates:
+            self.assault_timer = ASSAULT_RETRY
+            return
+        source, target = self.rng.choice(candidates)
+        warning = ASSAULT_WARNING + (TOWER_WARNING_BONUS if self._perk_held('tower') else 0.0)
+        self.assault = Assault(source, target, warning)
+        self.add_log(f'ATTACK on {target.name}!', 'hurt')
+        self.add_log(f'from {source.name}: {warning:.0f}s', 'hurt')
+
+    def _launch_assault(self, a):
+        target = a.target
+        target.claimed = False
+        x, y = self.door_point(self._side_towards(target, a.source), inset=3.0)
+        force = self._squad(x, y, ASSAULT_SIZE, self._level(), spread=5.0)
+        if target is self.room:
+            target.defending = True
+            self.enemies.extend(force)
+            self.support_timer = ALLY_FIRST
+            self.add_log(f'{target.name}: HOLD IT!', 'hurt')
+            self.flash, self.flash_kind = 0.3, 'heavy'
+        else:
+            target.garrison = force
+            target.wave = 0
+            target.left_at = self.time
+            self.stats.rooms_lost += 1
+            self.add_log(f'{target.name} has fallen!', 'hurt')
 
     # ------------------------------------------------------------------ log
 
@@ -741,13 +966,17 @@ class Game:
 
     def _hit(self, strike, e, direction):
         spec, s = strike.spec, self.stats
-        dealt = min(spec.damage, e.hp)
+        damage = spec.damage
+        if e.kind is COMMANDER and self._near(self.room, 'keep'):
+            damage = round(damage * KEEP_COMMANDER_DAMAGE)
+        dealt = min(damage, e.hp)
         strike.damage += dealt
         strike.hits += 1
         s.damage_dealt += dealt
         s.hits += 1
-        e.hp -= spec.damage
-        if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger):
+        e.hp -= damage
+        armoured = not (e.kind is VETERAN and self._near(self.room, 'armory'))
+        if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger, armoured):
             strike.armored = True
         e.flash = 0.15
         strike.meter += spec.meter_per_hit
@@ -817,6 +1046,23 @@ class Game:
             self.state = 'gameover'
             self.add_log('You have fallen...', 'hurt')
 
+    def _hurt_ally(self, ally, amount):
+        ally.hp -= amount
+        ally.flash = 0.15
+        if ally.hp <= 0:
+            ally.alive = False
+            ally.corpse = CORPSE_TIME
+            self.stats.allies_lost += 1
+
+    def _ally_hit(self, ally, e):
+        e.hp -= ALLY.damage
+        e.flash = 0.15
+        e.knock(normalize(e.x - ally.x, e.y - ally.y), ALLY_KNOCKBACK, ALLY_STAGGER)
+        if e.hp <= 0:
+            e.alive = False
+            e.corpse = CORPSE_TIME
+            self.stats.ally_kills += 1
+
     # --------------------------------------------------------------- update
 
     def update(self, dt):
@@ -831,8 +1077,12 @@ class Game:
             self.hitstop -= dt
         else:
             self._update_enemies(dt)
+            self._update_allies(dt)
+        self._update_support(dt)
         self._update_reinforcements(dt)
+        self._update_assault(dt)
         self.enemies = [e for e in self.enemies if e.alive or e.corpse > 0 or e.kbx or e.kby]
+        self.allies = [a for a in self.allies if a.alive or a.corpse > 0]
         if not self.room.claimed and not self.alive_enemies() and not self.reinforce_points \
                 and not self.projectiles:
             self._claim_room()
@@ -881,7 +1131,7 @@ class Game:
         nx = p.x + mx * PLAYER_SPEED * factor * dt
         ny = p.y + my * PLAYER_SPEED * factor * dt
         side = 'W' if nx < 0 else 'E' if nx > self.max_x else 'N' if ny < 0 else 'S' if ny > self.max_y else None
-        if side and self.room.claimed and side in self.doors():
+        if side and side in self.doors():
             lo, hi = self.door_cells(side)
             along = int(p.x) if side in 'NS' else int(p.y / ASPECT)
             if lo <= along <= hi:
@@ -941,14 +1191,26 @@ class Game:
             e.kbx = e.kby = 0.0
 
     def _update_knockback_only(self, dt):
-        for e in self.enemies:
+        for e in self.enemies + self.allies:
             e.flash = max(0.0, e.flash - dt)
             self._apply_knockback(e, dt)
+
+    def _enemy_target(self, e, allies):
+        """Soldiers fight whichever of the player and the allies is nearest; the Commander only wants the player."""
+        p = self.player
+        if e.kind is COMMANDER or not allies:
+            return p
+        nearest = min(allies, key=lambda a: (a.x - e.x) ** 2 + (a.y - e.y) ** 2)
+        if math.hypot(nearest.x - e.x, nearest.y - e.y) < math.hypot(p.x - e.x, p.y - e.y):
+            return nearest
+        return p
 
     def _update_enemies(self, dt):
         p = self.player
         alive = self.alive_enemies()
-        attackers = sum(1 for e in alive if e.state == 'windup' and e.kind.uses_attack_slot)
+        allies = [a for a in self.allies if a.alive]
+        bodies = alive + allies
+        attackers = sum(1 for e in alive if e.state == 'windup' and e.target is p and e.kind.uses_attack_slot)
         for e in self.enemies:
             e.flash = max(0.0, e.flash - dt)
             self._apply_knockback(e, dt)
@@ -958,7 +1220,10 @@ class Game:
 
             kind = e.kind
             e.cooldown -= dt
-            dx, dy = p.x - e.x, p.y - e.y
+            if e.state != 'windup' or e.target is None:
+                e.target = self._enemy_target(e, allies)
+            target = e.target
+            dx, dy = target.x - e.x, target.y - e.y
             dist = math.hypot(dx, dy) or 1e-6
             ux, uy = dx / dist, dy / dist
             vx = vy = 0.0
@@ -973,19 +1238,22 @@ class Game:
                 e.windup -= dt
                 if e.windup <= 0:
                     if dist <= kind.hit_range:
-                        self._hurt_player(kind.damage)
+                        if target is p:
+                            self._hurt_player(kind.damage)
+                        elif target.alive:
+                            self._hurt_ally(target, kind.damage)
                     if kind is COMMANDER:
                         self.effects.append(Effect(COMMANDER_SLAM, e.x, e.y, (1.0, 0.0)))
                         self.flash, self.flash_kind = 0.1, 'heavy'
                     e.state = 'chase'
                     e.cooldown = self.rng.uniform(*kind.cooldown)
-                    if kind.uses_attack_slot:
+                    if target is p and kind.uses_attack_slot:
                         attackers -= 1
             else:
                 if dist > kind.reach * 0.8:
                     seek = 1.0
                 if dist <= kind.reach and e.cooldown <= 0:
-                    if not kind.uses_attack_slot:
+                    if target is not p or not kind.uses_attack_slot:
                         e.state, e.windup = 'windup', kind.windup
                     elif attackers < MAX_ATTACKERS and self.time >= self.next_enemy_attack:
                         e.state, e.windup = 'windup', kind.windup
@@ -997,7 +1265,7 @@ class Game:
 
             sx = sy = 0.0
             crowd = 0
-            for o in alive:
+            for o in bodies:
                 if o is e:
                     continue
                 ox, oy = e.x - o.x, e.y - o.y
@@ -1013,10 +1281,12 @@ class Game:
                 sx += ox / od * push
                 sy += oy / od * push
             space = PLAYER_PERSONAL_SPACE + kind.radius - INFANTRY.radius
-            if dist < space:
-                push = (space - dist) / space
-                sx -= ux * push * 2
-                sy -= uy * push * 2
+            px, py = e.x - p.x, e.y - p.y
+            pdist = math.hypot(px, py)
+            if 1e-6 < pdist < space:
+                push = (space - pdist) / space
+                sx += px / pdist * push * 2
+                sy += py / pdist * push * 2
             vx += sx * SEPARATION_STRENGTH
             vy += sy * SEPARATION_STRENGTH
 
@@ -1034,7 +1304,36 @@ class Game:
             if speed > limit:
                 vx, vy = vx / speed * limit, vy / speed * limit
             e.x, e.y = self.clamp(e.x + vx * dt, e.y + vy * dt)
-        self._resolve_overlaps(alive)
+        self._resolve_overlaps(bodies)
+
+    def _update_allies(self, dt):
+        """Allies go after the nearest soldier and leave the Commander to the player."""
+        targets = [e for e in self.enemies if e.alive and e.kind is not COMMANDER]
+        for a in self.allies:
+            a.flash = max(0.0, a.flash - dt)
+            self._apply_knockback(a, dt)
+            if not a.alive:
+                a.corpse = max(0.0, a.corpse - dt)
+                continue
+            a.cooldown -= dt
+            if a.state == 'windup':
+                a.windup -= dt
+                if a.windup <= 0:
+                    t = a.target
+                    if t.alive and math.hypot(t.x - a.x, t.y - a.y) <= ALLY.hit_range:
+                        self._ally_hit(a, t)
+                    a.state = 'chase'
+                    a.cooldown = self.rng.uniform(*ALLY.cooldown)
+                continue
+            if not targets:
+                continue
+            t = min(targets, key=lambda e: (e.x - a.x) ** 2 + (e.y - a.y) ** 2)
+            dist = math.hypot(t.x - a.x, t.y - a.y)
+            if dist > ALLY.reach * 0.8:
+                ux, uy = (t.x - a.x) / dist, (t.y - a.y) / dist
+                a.x, a.y = self.clamp(a.x + ux * a.speed * dt, a.y + uy * a.speed * dt)
+            if dist <= ALLY.reach and a.cooldown <= 0:
+                a.state, a.windup, a.target = 'windup', ALLY.windup, t
 
     def _resolve_overlaps(self, alive):
         for i, a in enumerate(alive):

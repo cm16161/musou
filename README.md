@@ -3,24 +3,74 @@
 A terminal top-down action sandbox: one powerful warrior storming a fortress
 of chambers, each held by a garrison and its Commander.
 
-## Claiming chambers
+## The fortress
 
-The fortress is a 3x3 grid of chambers. You start in the empty **Camp** in the
-middle; the other 8 chambers are hostile. The minimap on the HUD shows where
-you are (`@`), hostile chambers (`C`) and claimed ones (`O`).
+The fortress is a 3x3 grid of chambers. You start in the **Camp** in the
+middle; the other 8 chambers are hostile. Claim all 8 at once to win. The run
+ends if you fall.
 
-1. Walk through a doorway (the `^ v < >` gaps in the walls; red ones lead to
-   hostile chambers) to enter the next chamber.
-2. The doors slam shut (`=`) and the garrison of 29 soldiers plus a Commander
-   attacks from the far side.
+The minimap on the HUD shows where you are (`@`), hostile chambers (`C`), your
+chambers (`O`) and a chamber under threat (`!`, blinking).
+
+### Storming a chamber
+
+1. Walk through a doorway (the `^ v < >` gaps in the walls) to enter the next
+   chamber. Red doorways lead to hostile chambers, green ones to yours. Doors
+   never lock: you can retreat at any time.
+2. The garrison of 29 soldiers plus a Commander attacks from the far side.
 3. While the Commander lives, reinforcements keep coming: whenever 15 or fewer
    remain, a wave is announced (blinking `!` at the edge, banner on the bottom
    border) and arrives 2.5s later to bring the room back to 30. Each arrival
    restores 20 HP ("second wind").
 4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
-   and the chamber is **claimed**: the doors open and you recover 40 HP.
-5. Each claimed chamber makes the next garrison and boss tougher, with one more
-   Veteran. Claim all 8 to win. The run ends if you fall.
+   and the chamber is **claimed**: you recover 40 HP and gain its perk.
+5. Each chamber you hold makes the next garrison and boss tougher, with one
+   more Veteran.
+
+If you retreat, the garrison stays where it is. The survivors, Commander
+included, regain 1.5% of their HP per second while you are away, so a long
+detour throws away your progress. When you come back they have fallen back
+from the doorway you enter by.
+
+### Allies
+
+While you fight in a hostile chamber, every claimed chamber next door sends a
+squad of 3 allies (`a`) through its doorway, 2s after you enter and then every
+12s, keeping up to one squad per supporting doorway in the room. Allies attack
+the nearest soldier but leave the Commander to you, and soldiers fight
+back against whichever is nearer, you or an ally. Taking chambers that border
+the one you are attacking means more help.
+
+### Counterattacks
+
+About 45s after you first hold a chamber, and every 40-60s after that, a
+hostile chamber whose Commander is alive marches on one of your chambers next
+door. The log names both chambers, the target blinks `!` on the minimap and the
+HUD counts down from 20s.
+
+- **Be there when the countdown ends** and the 18-strong assault force comes in
+  through the doorway it is attacking from. Defeat it to hold the chamber.
+  Walking out mid-fight loses the chamber.
+- **Be elsewhere** and the chamber falls. Its new garrison has no Commander, so
+  retaking it has no reinforcement waves.
+- **Kill the marching Commander** before the countdown ends to call the attack
+  off.
+
+The Camp is never attacked.
+
+### Perks
+
+Every chamber gives a perk while you hold it, so the order you take them in
+matters:
+
+| Chamber | Perk |
+|---|---|
+| North Gate, South Gate | Reinforcement waves in hostile chambers next door are half size |
+| West Barracks, East Barracks | Every allied squad is 2 larger (each Barracks adds 2) |
+| South-West Armory | Veterans in chambers next door lose their armour: light attacks interrupt them |
+| North-West Keep | Commanders in chambers next door take 50% more damage |
+| North-East Tower | Counterattacks are announced 10s earlier |
+| South-East Fort | Your chambers next to the Fort are never attacked |
 
 ## Weapons and combos
 
@@ -55,7 +105,7 @@ every direction.
 | Enemy | Glyph | Notes |
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
-| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it. Three in a chamber's starting garrison plus one per chamber already claimed; reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
+| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Three in a chamber's starting garrison plus one per chamber you hold; reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
 | Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
 
 ## Run
@@ -98,6 +148,7 @@ makes movement feel smoother.
 | `@` | You (flashes red when hit, inverted during Musou invulnerability) |
 | `- \| / \` next to `@` | Current aim direction |
 | `e` red | Infantry |
+| `a` green | Ally (`A` while swinging) |
 | `v` bold | Veteran |
 | `{C}` magenta | Commander (inverted while winding up a slam) |
 | red `.` ring | Commander slam danger zone |
@@ -112,7 +163,7 @@ makes movement feel smoother.
 
 ## Layout
 
-- `musou/game.py`: simulation (player, weapons, arrows, enemies, combat log, stats). No curses here; all tuning constants are at the top.
+- `musou/game.py`: simulation (player, weapons, arrows, enemies, allies, chambers, counterattacks, combat log, stats). No curses here; all tuning constants are at the top.
 - `musou/input.py`: key handling, held-key emulation and diagonal chords.
 - `musou/render.py`: curses battlefield, HUD and end screens.
 - `musou/__main__.py`: fixed 30 FPS loop.
