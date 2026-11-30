@@ -160,7 +160,7 @@ class Attacks(unittest.TestCase):
         wait_until_ready(game)
         game.request_attack('light')
         self.assertAlmostEqual(game.player.meter,
-                               2 * g.LIGHT_1.meter_per_hit + 2 * g.LIGHT_2.meter_per_hit + 2 * g.METER_PER_KILL)
+                               2 * g.LIGHT_1.meter_per_hit + 2 * g.LIGHT_2.meter_per_hit + 2 * g.INFANTRY.meter_on_kill)
 
     def test_knocked_enemy_staggers_then_recovers(self):
         game = arena([(4, 0)])
@@ -232,8 +232,121 @@ class Simulation(unittest.TestCase):
         run(game, g.CORPSE_TIME + 0.5)
         self.assertEqual(len(game.enemies), g.ENEMY_COUNT)
         capped = round(g.ENEMY_HP * (1 + g.WAVE_HP_GROWTH * (g.WAVE_SCALE_CAP - 1)))
-        self.assertTrue(all(e.hp == capped for e in game.enemies))
+        self.assertTrue(all(e.hp == capped for e in game.enemies if e.kind is g.INFANTRY))
         self.assertLess(capped, g.MUSOU.damage)
+
+
+def place(game, kind, dx, dy):
+    p = game.player
+    e = Enemy(p.x + dx, p.y + dy, game.rng, 1, kind)
+    e.cooldown = 99
+    game.enemies.append(e)
+    return e
+
+
+class EnemyTypes(unittest.TestCase):
+    def test_initial_wave_has_veterans(self):
+        game = Game(60, 24, seed=3)
+        kinds = [e.kind for e in game.enemies]
+        self.assertEqual(kinds.count(g.VETERAN), g.INITIAL_VETERANS)
+        self.assertEqual(len(kinds), g.ENEMY_COUNT)
+
+    def test_veteran_is_stronger(self):
+        self.assertGreater(g.VETERAN.hp, g.INFANTRY.hp * 1.8)
+        self.assertGreater(g.VETERAN.damage, g.INFANTRY.damage)
+        self.assertGreater(g.VETERAN.windup, g.INFANTRY.windup)
+
+    def test_light_attacks_cannot_interrupt_veteran(self):
+        game = arena([])
+        v = place(game, g.VETERAN, 3, 0)
+        v.state, v.windup = 'windup', 0.5
+        game.request_attack('light')
+        self.assertEqual(v.state, 'windup')
+        self.assertLess(v.hp, v.max_hp)
+        wait_until_ready(game)
+        game.request_attack('heavy')
+        run(game, 0.25)
+        self.assertEqual(v.state, 'stagger')
+
+    def test_veteran_resists_knockback(self):
+        def pushed(kind):
+            game = arena([])
+            e = place(game, kind, 4, 0)
+            e.hp = 999
+            x0 = e.x
+            game.request_attack('heavy')
+            run(game, 1.0)
+            return e.x - x0
+        self.assertLess(pushed(g.VETERAN), pushed(g.INFANTRY) * 0.6)
+        self.assertLess(pushed(g.COMMANDER), 2.5)
+
+    def test_commander_slam_is_telegraphed_and_dodgeable(self):
+        for dodge in (False, True):
+            game = arena([])
+            boss = place(game, g.COMMANDER, 4, 0)
+            boss.cooldown = 0
+            game.update(DT)
+            self.assertEqual(boss.state, 'windup')
+            if dodge:
+                game.set_move((-1, 0))
+            run(game, g.COMMANDER.windup + 0.1)
+            if dodge:
+                self.assertEqual(game.player.hp, g.PLAYER_HP)
+            else:
+                self.assertEqual(game.player.hp, g.PLAYER_HP - g.COMMANDER_SLAM.damage)
+            self.assertTrue(any(fx.spec is g.COMMANDER_SLAM for fx in game.effects))
+
+    def test_only_musou_staggers_commander(self):
+        game = arena([])
+        boss = place(game, g.COMMANDER, 4, 0)
+        game.request_attack('heavy')
+        run(game, 0.25)
+        self.assertNotEqual(boss.state, 'stagger')
+        wait_until_ready(game)
+        game.player.meter = 100
+        game.request_attack('musou')
+        self.assertEqual(boss.state, 'stagger')
+
+    def test_big_body_is_easier_to_hit(self):
+        game = arena([])
+        boss = place(game, g.COMMANDER, g.LIGHT_1.reach + 1.0, 0)
+        game.request_attack('light')
+        self.assertLess(boss.hp, boss.max_hp)
+
+    def test_commander_kill_rewards(self):
+        game = arena([])
+        boss = place(game, g.COMMANDER, 3, 0)
+        boss.hp = 1
+        game.player.hp = 50
+        game.request_attack('light')
+        self.assertFalse(boss.alive)
+        self.assertEqual(game.stats.commanders, 1)
+        self.assertGreaterEqual(game.player.meter, g.COMMANDER.meter_on_kill)
+        self.assertEqual(game.player.hp, 50 + g.COMMANDER_KILL_HEAL)
+
+    def test_commander_arrives_on_schedule(self):
+        game = Game(60, 24, seed=4)
+        game.player.invulnerable = 1e9
+        arrivals = []
+        for wave in range(2, 12):
+            for e in game.alive_enemies():
+                e.alive = False
+            run(game, g.REINFORCE_WARNING + 0.2)
+            self.assertEqual(len(game.alive_enemies()), g.ENEMY_COUNT)
+            if game.commander():
+                arrivals.append(wave)
+        self.assertEqual(arrivals, [2, 5, 8, 11])
+
+    def test_bodies_do_not_overlap(self):
+        game = Game(60, 24, seed=6)
+        game.player.invulnerable = 1e9
+        boss = place(game, g.COMMANDER, 12, 0)
+        boss.cooldown = 0
+        run(game, 6)
+        for e in game.alive_enemies():
+            if e is not boss:
+                self.assertGreater(math.hypot(e.x - boss.x, e.y - boss.y),
+                                   (g.COMMANDER.radius + e.kind.radius) * 0.8)
 
 
 class Input(unittest.TestCase):

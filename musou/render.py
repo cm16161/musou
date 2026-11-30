@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, in_area
+from .game import ASPECT, COMMANDER, COMMANDER_SLAM, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, VETERAN, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -22,6 +22,8 @@ STYLES = {
     'player': (curses.COLOR_CYAN, curses.A_BOLD),
     'aim': (curses.COLOR_CYAN, 0),
     'enemy': (curses.COLOR_RED, 0),
+    'veteran': (curses.COLOR_WHITE, curses.A_BOLD),
+    'commander': (curses.COLOR_MAGENTA, curses.A_BOLD),
     'windup': (curses.COLOR_YELLOW, curses.A_BOLD),
     'stagger': (curses.COLOR_MAGENTA, 0),
     'tumble': (curses.COLOR_MAGENTA, curses.A_BOLD),
@@ -141,14 +143,15 @@ class Renderer:
         for fx in game.effects:
             spec = fx.spec
             progress = fx.t / spec.effect_time
-            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou'}[spec]
-            extra = curses.A_BOLD if spec is LIGHT_2 else 0
+            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou',
+                     COMMANDER_SLAM: 'hurt'}[spec]
+            extra = curses.A_BOLD if spec in (LIGHT_2, COMMANDER_SLAM) else 0
             for col, row, dx, dy in self._effect_cells(game, fx.x, fx.y, spec.reach):
                 dist = math.hypot(dx, dy)
                 if not in_area(spec, dx, dy, fx.aim):
                     continue
                 glyph = None
-                if spec is MUSOU:
+                if spec.shape == 'circle':
                     radius = spec.reach * min(1.0, progress * 1.8)
                     if abs(dist - radius) < 1.4:
                         glyph = '*'
@@ -181,18 +184,30 @@ class Renderer:
         ax, ay = p.aim_cell
         self.cell(game, p.x + ax, p.y + ay * ASPECT, AIM_GLYPHS[p.aim_cell], 'aim', curses.A_BOLD)
 
+        boss = game.commander()
+        if boss and boss.state == 'windup':
+            self._slam_telegraph(game, boss)
+
         order = {'stagger': 0, 'chase': 1, 'windup': 2}
-        for e in sorted((e for e in game.enemies if e.alive), key=lambda e: order[e.state]):
+        alive = [e for e in game.enemies if e.alive and e is not boss]
+        for e in sorted(alive, key=lambda e: order[e.state]):
+            kind = e.kind
             if e.tumbling:
                 glyph, style = '%', 'tumble'
             elif e.state == 'stagger':
-                glyph, style = 'e', 'stagger'
+                glyph, style = kind.glyph, 'stagger'
             elif e.state == 'windup':
-                glyph, style = 'E', 'windup'
+                glyph, style = kind.windup_glyph, 'windup'
             else:
-                glyph, style = 'e', 'enemy'
+                glyph, style = kind.glyph, 'veteran' if kind is VETERAN else 'enemy'
             extra = curses.A_REVERSE | curses.A_BOLD if e.flash > 0 else 0
             self.cell(game, e.x, e.y, glyph, style, extra)
+
+        if boss:
+            extra = curses.A_REVERSE if boss.flash > 0 or boss.state == 'windup' else 0
+            style = 'hurt' if boss.state == 'windup' else 'stagger' if boss.state == 'stagger' else 'commander'
+            for i, glyph in enumerate('{C}'):
+                self.cell(game, boss.x - 1 + i, boss.y, glyph, style, extra)
 
         if p.hurt_flash > 0:
             self.cell(game, p.x, p.y, '@', 'hurt', curses.A_REVERSE)
@@ -200,6 +215,19 @@ class Renderer:
             self.cell(game, p.x, p.y, '@', 'musou', curses.A_REVERSE)
         else:
             self.cell(game, p.x, p.y, '@', 'player')
+
+    def _slam_telegraph(self, game, boss):
+        reach = COMMANDER_SLAM.reach
+        charged = 1 - boss.windup / COMMANDER.windup
+        for col, row, dx, dy in self._effect_cells(game, boss.x, boss.y, reach):
+            dist = math.hypot(dx, dy)
+            if dist > reach:
+                continue
+            if dist > reach - 1.2:
+                if self.frame % 4 < 3:
+                    self.put(row + 1, col + 1, '.', 'hurt', curses.A_BOLD)
+            elif dist <= reach * charged and (col + row) % 2 == 0:
+                self.put(row + 1, col + 1, '.', 'hurt', curses.A_DIM)
 
     def _floaters(self, game):
         for f in game.floaters:
@@ -209,7 +237,8 @@ class Renderer:
             if 0 <= row < game.height:
                 self.put(row + 1, col + 1, f.text, f.style, curses.A_BOLD)
         if game.reinforce_points:
-            banner = f' REINFORCEMENTS: WAVE {game.stats.wave + 1} '
+            what = 'COMMANDER APPROACHING' if game.reinforce_commander else 'REINFORCEMENTS'
+            banner = f' {what}: WAVE {game.stats.wave + 1} '
             self.put(game.height + 1, max(1, (game.width + 2 - len(banner)) // 2), banner, 'hurt', curses.A_BOLD)
         if game.flash > 0 and game.flash_kind == 'musou':
             banner = ' !!! MUSOU !!! '
@@ -268,7 +297,12 @@ class Renderer:
             line(f'Last  {r.name}: {r.hits} hit {r.kills} KO {r.damage} dmg'[:HUD_WIDTH])
         else:
             line('Last  -')
-        y += 2
+        y += 1
+        boss = game.commander()
+        if boss:
+            line('CMDR  ', 'commander')
+            self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
+        y += 1
 
         line('-- Combat log ' + '-' * (HUD_WIDTH - 15), 'dim')
         y += 1
@@ -281,6 +315,7 @@ class Renderer:
         y += 1
         for text in ('WASD   move (8-way)',
                      'IJKL   aim (arrows too; tap two', '       together for diagonals)',
+                     'e/v/{C} infantry/veteran/commander',
                      'SPACE  light (x2 = combo)',
                      'H      heavy    M  musou',
                      'Q      quit'):
@@ -296,6 +331,8 @@ class Renderer:
             f'Time            {minutes}:{seconds:02d}',
             f'Wave reached    {s.wave:>6}',
             f'Enemies defeated {s.defeated:>5}',
+            f'  veterans      {s.veterans:>6}',
+            f'  commanders    {s.commanders:>6}',
             f'Attacks used    {s.attacks:>6}',
             f'Total hits      {s.hits:>6}',
             f'Best attack     {s.best_hits:>3} hits',

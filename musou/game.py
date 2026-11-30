@@ -28,20 +28,17 @@ WAVE_SPEED_GROWTH = 0.03
 WAVE_SCALE_CAP = 10
 WAVE_HEAL = 20
 ENEMY_HP = 54
-ENEMY_SPEED = (4.5, 6.5)
-ENEMY_REACH = 2.6
-ENEMY_HIT_RANGE = 3.4
-ENEMY_WINDUP = 0.45
-ENEMY_COOLDOWN = (1.8, 3.2)
-ENEMY_DAMAGE = 3
+INITIAL_VETERANS = 3
+VETERAN_CHANCE = (0.10, 0.04, 0.35)   # base, per wave, cap
+COMMANDER_FIRST_WAVE = 2
+COMMANDER_EVERY = 3
+COMMANDER_KILL_HEAL = 25
 MAX_ATTACKERS = 3
 ENEMY_ATTACK_GAP = 0.5
-SEPARATION_RADIUS = 2.6
+SEPARATION_FACTOR = 1.18   # separation force reaches this far beyond touching
 SEPARATION_STRENGTH = 18.0
-MIN_SPACING = 2.2
 PLAYER_PERSONAL_SPACE = 1.9
 KNOCKBACK_DECAY = 7.0
-METER_PER_KILL = 1.5
 CORPSE_TIME = 1.6
 END_SCREEN_DELAY = 1.2
 
@@ -68,20 +65,51 @@ LIGHT_2 = AttackSpec('Combo 2', 'arc', 8.0, 75, 18, 4.5, 0.5, 0.0, 0.30, 0.8, 0.
 HEAVY = AttackSpec('Heavy', 'arc', 11.5, 70, 26, 10.0, 0.9, 0.2, 0.55, 1.0, 0.25, 0.3, 0.08)
 MUSOU = AttackSpec('MUSOU', 'circle', 19.0, 180, 90, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.7, 0.15)
 
+COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0)
+
+
+@dataclass(frozen=True)
+class EnemyType:
+    name: str
+    glyph: str
+    windup_glyph: str
+    hp: int
+    speed: tuple
+    damage: int
+    reach: float              # starts an attack when the player is this close
+    hit_range: float          # the swing lands if the player is still this close
+    windup: float
+    cooldown: tuple
+    knockback_taken: float    # multiplier on incoming knockback (also its "weight")
+    stagger_threshold: float  # attacks with less stagger than this don't interrupt it
+    radius: float             # body radius for spacing and hit detection
+    meter_on_kill: float
+    uses_attack_slot: bool    # counts against MAX_ATTACKERS / ENEMY_ATTACK_GAP
+
+
+INFANTRY = EnemyType('infantry', 'e', 'E', ENEMY_HP, (4.5, 6.5), 3, 2.6, 3.4, 0.45, (1.8, 3.2),
+                     1.0, 0.0, 1.1, 1.5, True)
+VETERAN = EnemyType('veteran', 'v', 'V', 110, (3.8, 5.0), 6, 2.8, 3.8, 0.7, (2.4, 3.6),
+                    0.45, 0.8, 1.2, 6.0, True)
+COMMANDER = EnemyType('commander', 'C', 'C', 600, (3.4, 3.4), COMMANDER_SLAM.damage, 5.5,
+                      COMMANDER_SLAM.reach, 0.9, (2.5, 3.5), 0.12, 1.5, 2.2, 50.0, False)
+
 DIRECTION_NAMES = {
     (0, -1): 'N', (1, -1): 'NE', (1, 0): 'E', (1, 1): 'SE',
     (0, 1): 'S', (-1, 1): 'SW', (-1, 0): 'W', (-1, -1): 'NW',
 }
 
 
-def in_area(spec, dx, dy, aim):
+def in_area(spec, dx, dy, aim, slack=0.0):
+    """slack widens the test for targets with bodies bigger than one cell."""
     dist = math.hypot(dx, dy)
-    if dist > spec.reach:
+    if dist - slack > spec.reach:
         return False
-    if spec.shape == 'circle' or dist < 1.0:
+    if spec.shape == 'circle' or dist < 1.0 + slack:
         return True
     cos = (dx * aim[0] + dy * aim[1]) / dist
-    return cos >= math.cos(math.radians(spec.half_angle))
+    widen = math.degrees(math.atan2(slack, dist))
+    return cos >= math.cos(math.radians(min(180.0, spec.half_angle + widen)))
 
 
 def cell_center(x, y):
@@ -118,13 +146,14 @@ class Player:
 
 
 class Enemy:
-    def __init__(self, x, y, rng, wave=1):
+    def __init__(self, x, y, rng, wave=1, kind=INFANTRY):
         level = min(wave, WAVE_SCALE_CAP) - 1
+        self.kind = kind
         self.x, self.y = x, y
-        self.hp = round(ENEMY_HP * (1 + WAVE_HP_GROWTH * level))
+        self.hp = self.max_hp = round(kind.hp * (1 + WAVE_HP_GROWTH * level))
         self.alive = True
         self.state = 'chase'      # chase | windup | stagger
-        self.speed = rng.uniform(*ENEMY_SPEED) * (1 + WAVE_SPEED_GROWTH * level)
+        self.speed = rng.uniform(*kind.speed) * (1 + WAVE_SPEED_GROWTH * level)
         self.cooldown = rng.uniform(0.5, 2.5)
         self.windup = 0.0
         self.stagger = 0.0
@@ -138,10 +167,17 @@ class Enemy:
         return math.hypot(self.kbx, self.kby) > 3.0
 
     def knock(self, direction, distance, stagger):
+        """Returns False when armour absorbed the stagger."""
+        distance *= self.kind.knockback_taken
+        staggered = stagger >= self.kind.stagger_threshold
+        if not staggered:
+            distance *= 0.5
         self.kbx = direction[0] * distance * KNOCKBACK_DECAY
         self.kby = direction[1] * distance * KNOCKBACK_DECAY
-        self.state = 'stagger'
-        self.stagger = max(self.stagger, stagger)
+        if staggered:
+            self.state = 'stagger'
+            self.stagger = max(self.stagger, stagger)
+        return staggered
 
 
 @dataclass
@@ -178,6 +214,8 @@ class Stats:
     hits: int = 0
     best_hits: int = 0
     wave: int = 1
+    veterans: int = 0
+    commanders: int = 0
     damage_dealt: int = 0
     damage_taken: int = 0
     attacks: int = 0
@@ -207,7 +245,8 @@ class Game:
         self._damage_log = None
         self.reinforce_timer = 0.0
         self.reinforce_points = []
-        self.add_log('Battle start! 30 infantry incoming', 'info')
+        self.reinforce_commander = False
+        self.add_log('Battle start! 30 soldiers incoming', 'info')
 
     @property
     def max_x(self):
@@ -234,6 +273,7 @@ class Game:
         rng = self.rng
         cx, cy = self.player.x, self.player.y
         enemies = []
+        veterans = set(rng.sample(range(ENEMY_COUNT), INITIAL_VETERANS))
         offset = rng.uniform(0, 2 * math.pi)
         for g in range(ENEMY_GROUPS):
             angle = offset + g * 2 * math.pi / ENEMY_GROUPS + rng.uniform(-0.3, 0.3)
@@ -242,8 +282,16 @@ class Game:
             count = ENEMY_COUNT // ENEMY_GROUPS + (1 if g < ENEMY_COUNT % ENEMY_GROUPS else 0)
             for _ in range(count):
                 x, y = self.clamp(gx + rng.uniform(-3.5, 3.5), gy + rng.uniform(-3.5, 3.5))
-                enemies.append(Enemy(x, y, rng))
+                kind = VETERAN if len(enemies) in veterans else INFANTRY
+                enemies.append(Enemy(x, y, rng, 1, kind))
         return enemies
+
+    def commander(self):
+        return next((e for e in self.enemies if e.alive and e.kind is COMMANDER), None)
+
+    def _commander_due(self, wave):
+        return (wave >= COMMANDER_FIRST_WAVE and (wave - COMMANDER_FIRST_WAVE) % COMMANDER_EVERY == 0
+                and self.commander() is None)
 
     def _edge_point(self):
         p = self.player
@@ -267,7 +315,11 @@ class Game:
                 groups = math.ceil((ENEMY_COUNT - alive) / REINFORCE_GROUP)
                 self.reinforce_points = [self._edge_point() for _ in range(groups)]
                 self.reinforce_timer = REINFORCE_WARNING
-                self.add_log(f'Wave {self.stats.wave + 1}: reinforcements!', 'hurt')
+                self.reinforce_commander = self._commander_due(self.stats.wave + 1)
+                if self.reinforce_commander:
+                    self.add_log(f'Wave {self.stats.wave + 1}: a COMMANDER approaches!', 'hurt')
+                else:
+                    self.add_log(f'Wave {self.stats.wave + 1}: reinforcements!', 'hurt')
             return
         self.reinforce_timer -= dt
         if self.reinforce_timer > 0:
@@ -277,14 +329,22 @@ class Game:
         self.player.hp += healed
         if healed:
             self.add_log(f'Second wind: +{healed} HP', 'kill')
+        wave = self.stats.wave
         remaining = ENEMY_COUNT - alive
+        base, growth, cap = VETERAN_CHANCE
+        veteran_chance = min(cap, base + growth * (wave - 1))
         for i, (gx, gy) in enumerate(self.reinforce_points):
             count = math.ceil(remaining / (len(self.reinforce_points) - i))
-            for _ in range(count):
+            for n in range(count):
+                if i == 0 and n == 0 and self.reinforce_commander:
+                    self.enemies.append(Enemy(gx, gy, self.rng, wave, COMMANDER))
+                    continue
+                kind = VETERAN if self.rng.random() < veteran_chance else INFANTRY
                 x, y = self.clamp(gx + self.rng.uniform(-3, 3), gy + self.rng.uniform(-3, 3))
-                self.enemies.append(Enemy(x, y, self.rng, self.stats.wave))
+                self.enemies.append(Enemy(x, y, self.rng, wave, kind))
             remaining -= count
         self.reinforce_points = []
+        self.reinforce_commander = False
 
     # ------------------------------------------------------------------ log
 
@@ -356,12 +416,15 @@ class Game:
     def _strike(self, spec):
         p = self.player
         hits = kills = damage = 0
+        killed = {}
+        meter = 0.0
+        armored = False
         for e in self.enemies:
             if not e.alive:
                 continue
             ex, ey = cell_center(e.x, e.y)
             dx, dy = ex - p.x, ey - p.y
-            if not in_area(spec, dx, dy, p.aim):
+            if not in_area(spec, dx, dy, p.aim, e.kind.radius - INFANTRY.radius):
                 continue
             dealt = min(spec.damage, e.hp)
             e.hp -= spec.damage
@@ -372,22 +435,28 @@ class Game:
                 direction = normalize(radial[0] + p.aim[0] * 0.8, radial[1] + p.aim[1] * 0.8)
             else:
                 direction = radial
-            e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger)
+            if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger):
+                armored = True
             e.flash = 0.15
+            meter += spec.meter_per_hit
             if e.hp <= 0:
                 e.alive = False
                 e.corpse = CORPSE_TIME
                 kills += 1
+                killed[e.kind.name] = killed.get(e.kind.name, 0) + 1
+                meter += e.kind.meter_on_kill
 
         was_full = p.meter >= 100
-        if spec is not MUSOU:
-            p.meter = min(100.0, p.meter + hits * spec.meter_per_hit + kills * METER_PER_KILL)
+        if spec is not MUSOU or killed.get('commander'):
+            p.meter = min(100.0, p.meter + meter)
         s = self.stats
         s.attacks += 1
         s.hits += hits
         s.best_hits = max(s.best_hits, hits)
         s.damage_dealt += damage
         s.defeated += kills
+        s.veterans += killed.get('veteran', 0)
+        s.commanders += killed.get('commander', 0)
         if spec is MUSOU:
             s.musou_used += 1
         self.last_result = AttackResult(spec.name, hits, kills, damage)
@@ -410,9 +479,20 @@ class Game:
             self.floaters.append(Floater(label, p.x, p.y - ASPECT * 1.5, style))
         else:
             self.add_log(f'{spec.name}: miss', 'dim')
+        if armored:
+            self.floaters.append(Floater('ARMOR', p.x, p.y + ASPECT * 2.5, 'dim', 0.5))
         if kills:
-            self.add_log(f'Defeated {kills} infantry', 'kill')
+            parts = [f'{n} {name}' + ('s' if n > 1 and name != 'infantry' else '')
+                     for name, n in killed.items() if name != 'commander']
+            if parts:
+                self.add_log('Defeated ' + ', '.join(parts), 'kill')
             self.floaters.append(Floater(f'KO x{kills}', p.x, p.y + ASPECT * 1.5, 'kill', 1.0))
+        if killed.get('commander'):
+            healed = min(COMMANDER_KILL_HEAL, PLAYER_HP - p.hp)
+            p.hp += healed
+            self.add_log(f'COMMANDER DEFEATED! +{healed} HP', 'musou')
+            self.floaters.append(Floater('COMMANDER DOWN!', p.x, p.y - ASPECT * 3, 'musou', 1.8))
+            self.flash, self.flash_kind = 0.3, 'heavy'
         if not was_full and p.meter >= 100:
             self.add_log('Musou meter FULL - press M!', 'musou')
 
@@ -510,7 +590,7 @@ class Game:
     def _update_enemies(self, dt):
         p = self.player
         alive = self.alive_enemies()
-        attackers = sum(1 for e in alive if e.state == 'windup')
+        attackers = sum(1 for e in alive if e.state == 'windup' and e.kind.uses_attack_slot)
         for e in self.enemies:
             e.flash = max(0.0, e.flash - dt)
             self._apply_knockback(e, dt)
@@ -518,6 +598,7 @@ class Game:
                 e.corpse = max(0.0, e.corpse - dt)
                 continue
 
+            kind = e.kind
             e.cooldown -= dt
             dx, dy = p.x - e.x, p.y - e.y
             dist = math.hypot(dx, dy) or 1e-6
@@ -533,20 +614,25 @@ class Game:
             elif e.state == 'windup':
                 e.windup -= dt
                 if e.windup <= 0:
-                    if dist <= ENEMY_HIT_RANGE:
-                        self._hurt_player(ENEMY_DAMAGE)
+                    if dist <= kind.hit_range:
+                        self._hurt_player(kind.damage)
+                    if kind is COMMANDER:
+                        self.effects.append(Effect(COMMANDER_SLAM, e.x, e.y, (1.0, 0.0)))
+                        self.flash, self.flash_kind = 0.1, 'heavy'
                     e.state = 'chase'
-                    e.cooldown = self.rng.uniform(*ENEMY_COOLDOWN)
-                    attackers -= 1
+                    e.cooldown = self.rng.uniform(*kind.cooldown)
+                    if kind.uses_attack_slot:
+                        attackers -= 1
             else:
-                if dist > ENEMY_REACH * 0.8:
+                if dist > kind.reach * 0.8:
                     seek = 1.0
-                if dist <= ENEMY_REACH and e.cooldown <= 0 and attackers < MAX_ATTACKERS \
-                        and self.time >= self.next_enemy_attack:
-                    e.state = 'windup'
-                    e.windup = ENEMY_WINDUP
-                    attackers += 1
-                    self.next_enemy_attack = self.time + ENEMY_ATTACK_GAP
+                if dist <= kind.reach and e.cooldown <= 0:
+                    if not kind.uses_attack_slot:
+                        e.state, e.windup = 'windup', kind.windup
+                    elif attackers < MAX_ATTACKERS and self.time >= self.next_enemy_attack:
+                        e.state, e.windup = 'windup', kind.windup
+                        attackers += 1
+                        self.next_enemy_attack = self.time + ENEMY_ATTACK_GAP
 
             vx += ux * e.speed * seek
             vy += uy * e.speed * seek
@@ -558,17 +644,19 @@ class Game:
                     continue
                 ox, oy = e.x - o.x, e.y - o.y
                 od = math.hypot(ox, oy)
-                if od >= SEPARATION_RADIUS:
+                radius = (kind.radius + o.kind.radius) * SEPARATION_FACTOR
+                if od >= radius:
                     continue
                 crowd += 1
                 if od < 1e-3:
                     angle = self.rng.uniform(0, 2 * math.pi)
                     ox, oy, od = math.cos(angle), math.sin(angle), 1.0
-                push = (SEPARATION_RADIUS - od) / SEPARATION_RADIUS
+                push = (radius - od) / radius
                 sx += ox / od * push
                 sy += oy / od * push
-            if dist < PLAYER_PERSONAL_SPACE:
-                push = (PLAYER_PERSONAL_SPACE - dist) / PLAYER_PERSONAL_SPACE
+            space = PLAYER_PERSONAL_SPACE + kind.radius - INFANTRY.radius
+            if dist < space:
+                push = (space - dist) / space
                 sx -= ux * push * 2
                 sy -= uy * push * 2
             vx += sx * SEPARATION_STRENGTH
@@ -595,11 +683,15 @@ class Game:
             for b in alive[i + 1:]:
                 dx, dy = b.x - a.x, b.y - a.y
                 d = math.hypot(dx, dy)
-                if d >= MIN_SPACING:
+                spacing = a.kind.radius + b.kind.radius
+                if d >= spacing:
                     continue
                 if d < 1e-3:
                     angle = self.rng.uniform(0, 2 * math.pi)
                     dx, dy, d = math.cos(angle), math.sin(angle), 1.0
-                shift = (MIN_SPACING - d) / 2
-                a.x, a.y = self.clamp(a.x - dx / d * shift, a.y - dy / d * shift)
-                b.x, b.y = self.clamp(b.x + dx / d * shift, b.y + dy / d * shift)
+                # Lighter bodies get shoved out of the way of heavier ones.
+                wa, wb = a.kind.knockback_taken, b.kind.knockback_taken
+                overlap = spacing - d
+                sa, sb = overlap * wa / (wa + wb), overlap * wb / (wa + wb)
+                a.x, a.y = self.clamp(a.x - dx / d * sa, a.y - dy / d * sa)
+                b.x, b.y = self.clamp(b.x + dx / d * sb, b.y + dy / d * sb)

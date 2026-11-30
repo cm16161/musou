@@ -7,6 +7,14 @@ bottom border) and arrive 2.5s later to bring the field back to 30. Each wave
 is slightly tougher and faster, capped at wave 10, and each arrival restores
 20 HP ("second wind"). The run ends when you fall.
 
+## Enemies
+
+| Enemy | Glyph | Notes |
+|---|---|---|
+| Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
+| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it. Three in the opening wave; more each wave (10% rising to 35%). |
+| Commander | `{C}` | Boss with an HP bar on the HUD. Arrives with wave 2, then every 3 waves (5, 8, ...), one at a time. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
+
 ## Run
 
 ```
@@ -46,7 +54,10 @@ makes movement feel smoother.
 | `@` | You (flashes red when hit, inverted during Musou invulnerability) |
 | `- \| / \` next to `@` | Current aim direction |
 | `e` red | Infantry |
-| `E` yellow | Infantry winding up an attack, so knock it away or step back |
+| `v` bold | Veteran |
+| `{C}` magenta | Commander (inverted while winding up a slam) |
+| red `.` ring | Commander slam danger zone |
+| `E` / `V` yellow | Winding up an attack, so knock it away or step back |
 | `%` | Infantry tumbling from knockback |
 | `e` magenta | Infantry recovering from stagger |
 | `X` | Defeated |
