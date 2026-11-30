@@ -1,0 +1,316 @@
+"""Curses renderer for the battlefield and HUD."""
+
+import curses
+import math
+
+from .game import ASPECT, HEAVY, LIGHT_1, LIGHT_2, MUSOU, PLAYER_HP, in_area
+
+HUD_WIDTH = 34
+MIN_FIELD_W, MAX_FIELD_W = 30, 72
+MIN_FIELD_H, MAX_FIELD_H = 12, 26
+MIN_COLS = MIN_FIELD_W + 2 + 1 + HUD_WIDTH
+MIN_ROWS = MIN_FIELD_H + 2
+
+AIM_GLYPHS = {
+    (0, -1): '|', (0, 1): '|', (1, 0): '-', (-1, 0): '-',
+    (1, -1): '/', (-1, 1): '/', (1, 1): '\\', (-1, -1): '\\',
+}
+
+STYLES = {
+    # name: (fg, extra attrs)
+    'border': (curses.COLOR_WHITE, 0),
+    'player': (curses.COLOR_CYAN, curses.A_BOLD),
+    'aim': (curses.COLOR_CYAN, 0),
+    'enemy': (curses.COLOR_RED, 0),
+    'windup': (curses.COLOR_YELLOW, curses.A_BOLD),
+    'stagger': (curses.COLOR_MAGENTA, 0),
+    'tumble': (curses.COLOR_MAGENTA, curses.A_BOLD),
+    'dead': (curses.COLOR_WHITE, curses.A_DIM),
+    'light': (curses.COLOR_YELLOW, 0),
+    'heavy': (curses.COLOR_RED, curses.A_BOLD),
+    'musou': (curses.COLOR_CYAN, curses.A_BOLD),
+    'kill': (curses.COLOR_GREEN, curses.A_BOLD),
+    'hurt': (curses.COLOR_RED, curses.A_BOLD),
+    'info': (curses.COLOR_WHITE, 0),
+    'dim': (curses.COLOR_WHITE, curses.A_DIM),
+    'hp_ok': (curses.COLOR_GREEN, curses.A_BOLD),
+    'hp_mid': (curses.COLOR_YELLOW, curses.A_BOLD),
+    'hp_low': (curses.COLOR_RED, curses.A_BOLD),
+    'title': (curses.COLOR_YELLOW, curses.A_BOLD),
+}
+
+
+def field_size(rows, cols):
+    width = max(MIN_FIELD_W, min(MAX_FIELD_W, cols - HUD_WIDTH - 3))
+    height = max(MIN_FIELD_H, min(MAX_FIELD_H, rows - 2))
+    return width, height
+
+
+def bar(value, maximum, width):
+    filled = int(round(width * max(0, min(value, maximum)) / maximum))
+    return '#' * filled + '-' * (width - filled)
+
+
+class Renderer:
+    def __init__(self, scr):
+        self.scr = scr
+        self.attrs = {}
+        colour = curses.has_colors()
+        if colour:
+            curses.start_color()
+            try:
+                curses.use_default_colors()
+                background = -1
+            except curses.error:
+                background = curses.COLOR_BLACK
+        for i, (name, (fg, extra)) in enumerate(STYLES.items(), start=1):
+            if colour:
+                curses.init_pair(i, fg, background)
+                self.attrs[name] = curses.color_pair(i) | extra
+            else:
+                self.attrs[name] = extra
+        self.frame = 0
+
+    def put(self, y, x, text, style='info', extra=0):
+        rows, cols = self.scr.getmaxyx()
+        if y < 0 or y >= rows or x >= cols:
+            return
+        if x < 0:
+            text, x = text[-x:], 0
+        text = text[:cols - x]
+        try:
+            self.scr.addstr(y, x, text, self.attrs[style] | extra)
+        except curses.error:
+            pass  # writing the bottom-right cell raises after it succeeds
+
+    def cell(self, game, x, y, glyph, style, extra=0):
+        col, row = int(x), int(y / ASPECT)
+        if 0 <= col < game.width and 0 <= row < game.height:
+            self.put(row + 1, col + 1, glyph, style, extra)
+
+    def draw(self, game):
+        self.frame += 1
+        self.scr.erase()
+        rows, cols = self.scr.getmaxyx()
+        if cols < MIN_COLS or rows < MIN_ROWS:
+            self.put(0, 0, f'Terminal too small: need {MIN_COLS}x{MIN_ROWS}, have {cols}x{rows}')
+            self.put(1, 0, 'Resize the window or press Q to quit.')
+        else:
+            self._border(game)
+            self._effects(game)
+            self._entities(game)
+            self._floaters(game)
+            self._hud(game, game.width + 3)
+            if game.state != 'playing' and game.end_delay <= 0:
+                self._overlay(game)
+        self.scr.noutrefresh()
+        curses.doupdate()
+
+    # ------------------------------------------------------------ battlefield
+
+    def _border(self, game):
+        w, h = game.width, game.height
+        style, extra = 'border', 0
+        if game.flash > 0 and game.flash_kind == 'musou':
+            style, extra = 'musou', (curses.A_REVERSE if self.frame % 4 < 2 else 0)
+        elif game.flash > 0 and game.flash_kind == 'heavy':
+            style = 'heavy'
+        elif game.player.hurt_flash > 0:
+            style = 'hurt'
+        self.put(0, 0, '#' * (w + 2), style, extra)
+        self.put(h + 1, 0, '#' * (w + 2), style, extra)
+        for r in range(1, h + 1):
+            self.put(r, 0, '#', style, extra)
+            self.put(r, w + 1, '#', style, extra)
+        if game.flash > MUSOU.effect_time - 0.12 and game.flash_kind == 'musou':
+            for r in range(1, h + 1):
+                self.put(r, 1, ' ' * w, 'musou', curses.A_REVERSE)
+
+    def _effect_cells(self, game, x, y, reach):
+        for row in range(max(0, int((y - reach) / ASPECT) - 1), min(game.height, int((y + reach) / ASPECT) + 2)):
+            for col in range(max(0, int(x - reach) - 1), min(game.width, int(x + reach) + 2)):
+                yield col, row, col + 0.5 - x, (row + 0.5) * ASPECT - y
+
+    def _effects(self, game):
+        p = game.player
+        if p.current is HEAVY and p.startup > 0:
+            for col, row, dx, dy in self._effect_cells(game, p.x, p.y, HEAVY.reach):
+                if in_area(HEAVY, dx, dy, p.aim) and (col + row) % 2 == 0:
+                    self.put(row + 1, col + 1, '.', 'heavy', curses.A_DIM)
+
+        for fx in game.effects:
+            spec = fx.spec
+            progress = fx.t / spec.effect_time
+            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou'}[spec]
+            extra = curses.A_BOLD if spec is LIGHT_2 else 0
+            for col, row, dx, dy in self._effect_cells(game, fx.x, fx.y, spec.reach):
+                dist = math.hypot(dx, dy)
+                if not in_area(spec, dx, dy, fx.aim):
+                    continue
+                glyph = None
+                if spec is MUSOU:
+                    radius = spec.reach * min(1.0, progress * 1.8)
+                    if abs(dist - radius) < 1.4:
+                        glyph = '*'
+                    elif dist < radius and (col * 7 + row * 3 + self.frame) % 5 == 0:
+                        glyph = '+'
+                elif spec is HEAVY:
+                    if dist <= spec.reach * min(1.0, progress * 3.5):
+                        glyph = '*' if progress < 0.65 else '.'
+                else:
+                    angle = math.atan2(fx.aim[0] * dy - fx.aim[1] * dx, fx.aim[0] * dx + fx.aim[1] * dy)
+                    u = (angle / math.radians(spec.half_angle) + 1) / 2
+                    if fx.sweep < 0:
+                        u = 1 - u
+                    head = progress * 1.5
+                    if head - 0.75 <= u <= head:
+                        glyph = '*'
+                if glyph:
+                    self.put(row + 1, col + 1, glyph, style, extra)
+
+    def _entities(self, game):
+        p = game.player
+        if game.reinforce_points and self.frame % 8 < 5:
+            for x, y in game.reinforce_points:
+                self.cell(game, x, y, '!', 'hurt', curses.A_REVERSE | curses.A_BOLD)
+
+        for e in game.enemies:
+            if not e.alive and e.corpse > 0:
+                self.cell(game, e.x, e.y, 'X', 'dead')
+
+        ax, ay = p.aim_cell
+        self.cell(game, p.x + ax, p.y + ay * ASPECT, AIM_GLYPHS[p.aim_cell], 'aim', curses.A_BOLD)
+
+        order = {'stagger': 0, 'chase': 1, 'windup': 2}
+        for e in sorted((e for e in game.enemies if e.alive), key=lambda e: order[e.state]):
+            if e.tumbling:
+                glyph, style = '%', 'tumble'
+            elif e.state == 'stagger':
+                glyph, style = 'e', 'stagger'
+            elif e.state == 'windup':
+                glyph, style = 'E', 'windup'
+            else:
+                glyph, style = 'e', 'enemy'
+            extra = curses.A_REVERSE | curses.A_BOLD if e.flash > 0 else 0
+            self.cell(game, e.x, e.y, glyph, style, extra)
+
+        if p.hurt_flash > 0:
+            self.cell(game, p.x, p.y, '@', 'hurt', curses.A_REVERSE)
+        elif p.invulnerable > 0:
+            self.cell(game, p.x, p.y, '@', 'musou', curses.A_REVERSE)
+        else:
+            self.cell(game, p.x, p.y, '@', 'player')
+
+    def _floaters(self, game):
+        for f in game.floaters:
+            row = int(f.y / ASPECT) - int(f.t * 3)
+            col = int(f.x) - len(f.text) // 2
+            col = max(0, min(game.width - len(f.text), col))
+            if 0 <= row < game.height:
+                self.put(row + 1, col + 1, f.text, f.style, curses.A_BOLD)
+        if game.reinforce_points:
+            banner = f' REINFORCEMENTS: WAVE {game.stats.wave + 1} '
+            self.put(game.height + 1, max(1, (game.width + 2 - len(banner)) // 2), banner, 'hurt', curses.A_BOLD)
+        if game.flash > 0 and game.flash_kind == 'musou':
+            banner = ' !!! MUSOU !!! '
+            self.put(0, max(1, (game.width + 2 - len(banner)) // 2), banner, 'musou', curses.A_REVERSE)
+
+    # -------------------------------------------------------------------- HUD
+
+    def _hud(self, game, x):
+        p = game.player
+        y = 0
+        line = lambda text, style='info', extra=0: self.put(y, x, text, style, extra)
+
+        line('MUSOU COMBAT PROTOTYPE', 'title')
+        y += 1
+        hp_style = 'hp_ok' if p.hp > 50 else 'hp_mid' if p.hp > 25 else 'hp_low'
+        line('HP    ')
+        self.put(y, x + 6, f'[{bar(p.hp, PLAYER_HP, 18)}] {p.hp:3d}', hp_style)
+        y += 1
+        line('MUSOU ')
+        if p.meter >= 100:
+            blink = curses.A_REVERSE if self.frame % 10 < 5 else 0
+            self.put(y, x + 6, f'[{bar(100, 100, 18)}] READY', 'musou', blink)
+        else:
+            self.put(y, x + 6, f'[{bar(p.meter, 100, 18)}] {int(p.meter):3d}%', 'musou')
+        y += 1
+        line(f'Aim   {p.aim_name:<2} {AIM_GLYPHS[p.aim_cell]}', 'aim', curses.A_BOLD)
+        y += 1
+
+        if p.current is HEAVY and p.startup > 0:
+            action, style = 'HEAVY (charging)', 'heavy'
+        elif p.current:
+            style = {LIGHT_1: 'light', LIGHT_2: 'light', HEAVY: 'heavy', MUSOU: 'musou'}[p.current]
+            action = f'{p.current.name} (recovering)'
+        else:
+            action, style = 'Ready', 'info'
+        line('State ')
+        self.put(y, x + 6, action, style)
+        y += 1
+        line('Combo ')
+        stage1 = 'light' if p.combo_stage >= 1 else 'dim'
+        stage2 = 'light' if p.combo_stage == 2 else 'dim'
+        self.put(y, x + 6, '[1]', stage1, curses.A_BOLD if p.combo_stage == 1 else 0)
+        self.put(y, x + 9, ' > ', 'dim')
+        self.put(y, x + 12, '[2]', stage2, curses.A_BOLD)
+        if p.combo_stage == 1 and p.combo_timer > 0:
+            self.put(y, x + 16, '~' * int(p.combo_timer * 12), 'light')
+        y += 1
+
+        alive = len(game.alive_enemies())
+        line(f'Wave {game.stats.wave:<3d} Alive {alive:2d}  KO {game.stats.defeated}')
+        if game.reinforce_points:
+            self.put(y, x + 26, f'+{game.reinforce_timer:.1f}s', 'hurt', curses.A_BOLD)
+        y += 1
+        r = game.last_result
+        if r:
+            line(f'Last  {r.name}: {r.hits} hit {r.kills} KO {r.damage} dmg'[:HUD_WIDTH])
+        else:
+            line('Last  -')
+        y += 2
+
+        line('-- Combat log ' + '-' * (HUD_WIDTH - 15), 'dim')
+        y += 1
+        for text, style in game.log:
+            line(text[:HUD_WIDTH], style)
+            y += 1
+        y += 5 - len(game.log) + 1
+
+        line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
+        y += 1
+        for text in ('WASD   move (8-way)',
+                     'IJKL   aim (arrows too; tap two', '       together for diagonals)',
+                     'SPACE  light (x2 = combo)',
+                     'H      heavy    M  musou',
+                     'Q      quit'):
+            line(text)
+            y += 1
+
+    def _overlay(self, game):
+        s = game.stats
+        minutes, seconds = divmod(int(game.time), 60)
+        lines = [
+            '*** DEFEATED ***',
+            '',
+            f'Time            {minutes}:{seconds:02d}',
+            f'Wave reached    {s.wave:>6}',
+            f'Enemies defeated {s.defeated:>5}',
+            f'Attacks used    {s.attacks:>6}',
+            f'Total hits      {s.hits:>6}',
+            f'Best attack     {s.best_hits:>3} hits',
+            f'Damage dealt    {s.damage_dealt:>6}',
+            f'Damage taken    {s.damage_taken:>6}',
+            f'Musou attacks   {s.musou_used:>6}',
+            '',
+            'R restart    Q quit',
+        ]
+        width = max(len(l) for l in lines) + 4
+        top = max(1, (game.height + 2 - len(lines) - 2) // 2)
+        left = max(1, (game.width + 2 - width) // 2)
+        style = 'hurt'
+        self.put(top, left, '+' + '-' * (width - 2) + '+', style)
+        for i, text in enumerate(lines, start=1):
+            self.put(top + i, left, '| ' + text.ljust(width - 4) + ' |', style if i == 1 else 'info',
+                     curses.A_BOLD if i == 1 else 0)
+        self.put(top + len(lines) + 1, left, '+' + '-' * (width - 2) + '+', style)
