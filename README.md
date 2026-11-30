@@ -50,7 +50,7 @@ python3 -m unittest discover tests
 | Key | Action |
 |---|---|
 | W A S D | Move (hold two for diagonals) |
-| I J K L / arrow keys | Aim (tap two together for diagonals, e.g. I+L = up-right) |
+| Arrow keys | Aim (tap two together for diagonals, e.g. Up+Right = up-right) |
 | Space | Light attack; press again quickly for the Combo 2 finisher |
 | H | Heavy attack (short wind-up, long reach, big knockback) |
 | M | Musou attack (needs a full meter) |

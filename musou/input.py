@@ -10,8 +10,8 @@ run started keep contributing, which is what makes held diagonals work.
 import curses
 
 MOVE_KEYS = {'w': (0, -1), 'a': (-1, 0), 's': (0, 1), 'd': (1, 0)}
-AIM_KEYS = {'i': (0, -1), 'j': (-1, 0), 'k': (0, 1), 'l': (1, 0)}
-ARROW_AIM = {curses.KEY_UP: 'i', curses.KEY_LEFT: 'j', curses.KEY_DOWN: 'k', curses.KEY_RIGHT: 'l'}
+AIM_KEYS = {curses.KEY_UP: (0, -1), curses.KEY_LEFT: (-1, 0),
+            curses.KEY_DOWN: (0, 1), curses.KEY_RIGHT: (1, 0)}
 ACTIONS = {' ': 'light', 'h': 'heavy', 'm': 'musou', 'q': 'quit', 'r': 'restart'}
 
 HOLD_WINDOW = 0.14
@@ -35,23 +35,20 @@ class InputHandler:
 
     def feed(self, key, now):
         """Process one key code. Returns a list of (action, value) tuples."""
-        if key in ARROW_AIM:
-            name = ARROW_AIM[key]
-        elif 0 <= key < 256:
-            name = chr(key).lower()
-        else:
+        if key in AIM_KEYS:
+            new_aim = self._aim(key, now)
+            if new_aim != self.aim:
+                self.aim = new_aim
+                return [('aim', new_aim)]
+            return []
+        if not 0 <= key < 256:
             return []
 
+        name = chr(key).lower()
         if name in MOVE_KEYS:
             if now - self.move_last.get(name, -10.0) > RUN_GAP:
                 self.move_run_start[name] = now
             self.move_last[name] = now
-            return []
-        if name in AIM_KEYS:
-            new_aim = self._aim(name, now)
-            if new_aim != self.aim:
-                self.aim = new_aim
-                return [('aim', new_aim)]
             return []
         if name in ACTIONS:
             return [(ACTIONS[name], None)]

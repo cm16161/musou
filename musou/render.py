@@ -346,7 +346,7 @@ class Renderer:
 
         line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
         y += 1
-        for text in ('WASD move   IJKL/arrows aim',
+        for text in ('WASD move   arrows aim',
                      'SPACE light  H heavy  M musou',
                      'e/v/{C} infantry/vet/boss  Q quit'):
             line(text)

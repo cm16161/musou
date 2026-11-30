@@ -1,3 +1,4 @@
+import curses
 import math
 import time
 import unittest
@@ -469,11 +470,17 @@ class Rooms(unittest.TestCase):
 class Input(unittest.TestCase):
     def test_diagonal_aim_chord(self):
         h = InputHandler()
-        self.assertEqual(h.feed(ord('i'), 0.0), [('aim', (0, -1))])
-        self.assertEqual(h.feed(ord('l'), 0.05), [('aim', (1, -1))])
+        up, right = curses.KEY_UP, curses.KEY_RIGHT
+        self.assertEqual(h.feed(up, 0.0), [('aim', (0, -1))])
+        self.assertEqual(h.feed(right, 0.05), [('aim', (1, -1))])
         # terminal auto-repeat of the last key must not undo the diagonal
-        self.assertEqual(h.feed(ord('l'), 0.5), [])
-        self.assertEqual(h.feed(ord('l'), 2.0), [('aim', (1, 0))])
+        self.assertEqual(h.feed(right, 0.5), [])
+        self.assertEqual(h.feed(right, 2.0), [('aim', (1, 0))])
+
+    def test_letter_keys_do_not_aim(self):
+        h = InputHandler()
+        for key in 'ijkl':
+            self.assertEqual(h.feed(ord(key), 0.0), [])
 
     def test_held_diagonal_movement(self):
         h = InputHandler()
