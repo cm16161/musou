@@ -10,7 +10,7 @@ try:
 except ImportError:
     sys.exit('curses is unavailable. On Windows run: pip install windows-curses')
 
-from .game import ENEMY_COUNT, FPS, MAX_BOARD_SIDE, Game, Mission
+from .game import ALLY_RESERVE, CAPTAIN_RESERVE, ENEMY_COUNT, FPS, MAX_BOARD_SIDE, Game, Mission
 from .input import InputHandler
 from .render import Renderer, field_size
 
@@ -79,10 +79,15 @@ def parse_args(argv=None):
                         help=f'soldiers plus Commander per chamber (default {ENEMY_COUNT})')
     parser.add_argument('--time', type=float, default=0.0, metavar='MINUTES',
                         help='mission time limit in minutes; 0 for none (default)')
+    parser.add_argument('--allies', type=int, default=ALLY_RESERVE,
+                        help=f'allied soldiers for the whole mission; the dead are not replaced (default {ALLY_RESERVE})')
+    parser.add_argument('--captains', type=int, default=CAPTAIN_RESERVE,
+                        help=f'allied captains for the whole mission (default {CAPTAIN_RESERVE})')
     parser.add_argument('--seed', type=int, help='fix the layout and spawns; restarts replay the same board')
     args = parser.parse_args(argv)
     try:
-        mission = Mission(*args.board, garrison=args.garrison, time_limit=args.time * 60)
+        mission = Mission(*args.board, garrison=args.garrison, time_limit=args.time * 60, allies=args.allies,
+                          captains=args.captains)
     except ValueError as e:
         parser.error(str(e))
     return mission, args.seed

@@ -28,9 +28,8 @@ WAVE_HP_GROWTH = 0.06
 WAVE_SPEED_GROWTH = 0.03
 WAVE_SCALE_CAP = 10
 ENEMY_HP = 54
-INITIAL_VETERANS = 3
-VETERAN_CHANCE = (0.10, 0.04, 0.35)   # base, per wave, cap
-COMMANDER_KILL_HEAL = 25
+INITIAL_VETERANS = 6
+VETERAN_CHANCE = (0.20, 0.05, 0.50)   # base, per wave, cap
 MAX_ATTACKERS = 3
 ENEMY_ATTACK_GAP = 0.5
 # Soldiers hold formation and only a few at a time break off to fight the player.
@@ -84,6 +83,11 @@ ALLY_SQUAD = 3
 BARRACKS_SQUAD_BONUS = 2
 ALLY_KNOCKBACK = 0.8
 ALLY_STAGGER = 0.25
+CAPTAIN_KNOCKBACK = 2.0
+CAPTAIN_STAGGER = 0.6
+ALLY_RESERVE = 24     # grunts available for the whole mission; the dead are not replaced
+CAPTAIN_RESERVE = 4
+CAPTAIN_SIEGE_DAMAGE = 1.0   # HP per second each besieging soldier takes off a captain holding the chamber alone
 ALLY_FOCUS_RANGE = 8.0   # allies stick with their target until it dies or gets this far away
 
 ASSAULT_FIRST = 45.0
@@ -92,7 +96,6 @@ ASSAULT_RETRY = 5.0
 ASSAULT_WARNING = 20.0
 ASSAULT_WARNING_MIN = 12.0
 MAX_ASSAULTS = 2
-ASSAULT_HOLD = 15.0      # an arrived assault takes this long to overrun a chamber you are not in
 # Timed missions shorter than this scale assault timings down with them, to no less than half.
 ASSAULT_TEMPO_REFERENCE = 600.0
 ASSAULT_TEMPO_MIN = 0.5
@@ -232,12 +235,15 @@ class EnemyType:
 
 INFANTRY = EnemyType('infantry', 'e', 'E', ENEMY_HP, (4.5, 6.5), 3, 2.6, 3.4, 0.45, (1.8, 3.2),
                      1.0, 0.0, 1.1, 1.5, True)
-VETERAN = EnemyType('veteran', 'v', 'V', 110, (3.8, 5.0), 6, 2.8, 3.8, 0.7, (2.4, 3.6),
+VETERAN = EnemyType('veteran', 'v', 'V', 160, (3.8, 5.0), 9, 2.8, 3.8, 0.7, (2.0, 3.0),
                     0.45, 0.8, 1.2, 6.0, True)
 COMMANDER = EnemyType('commander', 'C', 'C', 600, (3.4, 3.4), COMMANDER_SLAM.damage, 5.5,
                       COMMANDER_SLAM.reach, 0.9, (2.5, 3.5), 0.12, 1.5, 2.2, 50.0, False)
 ALLY = EnemyType('ally', 'a', 'A', 60, (5.0, 6.0), 8, 2.6, 3.4, 0.4, (1.0, 1.6),
                  1.0, 0.0, 1.1, 0.0, False)
+# A notch above a Veteran, well short of a Commander.
+CAPTAIN = EnemyType('captain', 'K', 'K', 200, (4.5, 5.0), 11, 2.8, 3.8, 0.5, (1.2, 1.8),
+                    0.4, 0.8, 1.2, 0.0, False)
 
 DIRECTION_NAMES = {
     (0, -1): 'N', (1, -1): 'NE', (1, 0): 'E', (1, 1): 'SE',
@@ -370,6 +376,7 @@ class Room:
     wave: int = 0
     left_at: float = 0.0
     defending: bool = False   # an assault arrived while the player was here
+    captain: 'Enemy' = None   # allied captain posted here; persists, with its HP, while the chamber is yours
 
 
 @dataclass(frozen=True)
@@ -378,6 +385,8 @@ class Mission:
     rows: int = 3
     garrison: int = ENEMY_COUNT   # soldiers plus Commander in each chamber
     time_limit: float = 0.0       # seconds; 0 leaves the mission untimed
+    allies: int = ALLY_RESERVE
+    captains: int = CAPTAIN_RESERVE
     layout: tuple = None          # ((pos, perk), ...) for every chamber; None draws a new one each run
 
     def __post_init__(self):
@@ -385,6 +394,8 @@ class Mission:
             raise ValueError(f'board must be between 1x2 and {MAX_BOARD_SIDE}x{MAX_BOARD_SIDE}')
         if self.garrison < len(SQUAD_ROLES) + 1:
             raise ValueError(f'garrison needs at least {len(SQUAD_ROLES) + 1} (one per squad plus the Commander)')
+        if self.allies < 0 or self.captains < 0:
+            raise ValueError('allies and captains cannot be negative')
 
     @property
     def home(self):
@@ -421,8 +432,7 @@ class Assault:
     source: Room
     target: Room
     timer: float
-    force: list = None    # set once it arrives and starts besieging the target
-    hold: float = 0.0     # time left before the besieged chamber falls
+    force: list = None    # set once it arrives and starts besieging the target's captain
 
     @property
     def besieging(self):
@@ -491,6 +501,7 @@ class Stats:
     assaults_repelled: int = 0
     ally_kills: int = 0
     allies_lost: int = 0
+    captains_lost: int = 0
     veterans: int = 0
     commanders: int = 0
     damage_dealt: int = 0
@@ -513,6 +524,8 @@ class Game:
         self.allies = []
         self.support_timer = ALLY_FIRST
         self.assaults = []
+        self.reserve = self.mission.allies
+        self.captains_spare = self.mission.captains
         self.assault_timer = ASSAULT_FIRST * self.assault_tempo
         self.effects = []
         self.projectiles = []
@@ -678,10 +691,15 @@ class Game:
         if siege:
             self.enemies = []
             self.assaults.remove(siege)
+            self._post_captain(room)
             self._defend(room, siege.force)
         elif room.claimed:
             self.enemies = []
             self.add_log(f'Entered {room.name} (yours)', 'dim')
+            if room.captain is None and (room.gx, room.gy) != self.home and self.captains_spare:
+                self._assign_captain(room)
+            else:
+                self._post_captain(room)
         elif room.garrison is None:
             self.enemies = self._spawn_garrison()
             self.add_log(f'Storming {room.name}!', 'hurt')
@@ -697,6 +715,9 @@ class Game:
 
     def _leave_room(self):
         room = self.room
+        for a in self.allies:
+            if a.alive and a is not room.captain:
+                self._return_ally(a)
         if room.claimed:
             return
         survivors = [e for e in self.enemies if e.alive]
@@ -710,6 +731,12 @@ class Game:
             room.defending = False
             self.stats.rooms_lost += 1
             self.add_log(f'{room.name} is lost!', 'hurt')
+            if room.captain:
+                self._return_ally(room.captain)
+                room.captain = None
+                self.add_log('Its captain withdraws', 'dim')
+            if any(a.alive for a in self.allies):
+                self.add_log('Allies fall back to the reserve', 'dim')
 
     def _regroup(self, away):
         """Defenders recover while the player is gone, and fall back from the doorway they come in by."""
@@ -751,6 +778,11 @@ class Game:
             self.add_log(f'{room.name} CLAIMED! ({self.held}/{self.chambers_total})', 'musou')
             self.add_log(f'Perk: {PERK_TEXT[room.perk]}', 'info')
             banner = 'CHAMBER CLAIMED!'
+            if (room.gx, room.gy) != self.home and room.captain is None:
+                if self.captains_spare:
+                    self._assign_captain(room, at_player=True)
+                else:
+                    self.add_log('No captain to spare for it', 'hurt')
         self.floaters.append(Floater(banner, p.x, p.y - ASPECT * 2, 'musou', 2.0))
         self.flash, self.flash_kind = 0.4, 'musou_border'
         if all(r.claimed for r in self.rooms.values()):
@@ -881,12 +913,13 @@ class Game:
             return
         self.support_timer = ALLY_INTERVAL
         squad = ALLY_SQUAD + BARRACKS_SQUAD_BONUS * self._perk_held('barracks')
-        room = squad * len(sides) - sum(a.alive for a in self.allies)
+        room = squad * len(sides) - sum(a.alive and a.kind is ALLY for a in self.allies)
         arrived = 0
         for side in sides:
-            count = min(squad, room - arrived)
+            count = min(squad, room - arrived, self.reserve)
             if count <= 0:
                 break
+            self.reserve -= count
             x, y = self.door_point(side, inset=1.5)
             for _ in range(count):
                 ax, ay = self.clamp(x + self.rng.uniform(-2, 2), y + self.rng.uniform(-2, 2))
@@ -901,10 +934,13 @@ class Game:
         """Hostile chambers with a living Commander strike back at claimed chambers next door."""
         for a in list(self.assaults):
             if a.besieging:
-                a.hold -= dt
-                if a.hold <= 0:
+                captain = a.target.captain
+                captain.hp -= CAPTAIN_SIEGE_DAMAGE * len(a.force) * dt
+                if captain.hp <= 0:
+                    captain.alive = False
+                    self._lose_captain(a.target)
                     self.assaults.remove(a)
-                    self._overrun(a)
+                    self._overrun(a.target, a.force)
                 continue
             if not self.has_commander(a.source) or not a.target.claimed:
                 self.add_log(f'{a.source.name} stands down', 'kill')
@@ -954,9 +990,13 @@ class Game:
             self.assaults.remove(a)
             self._defend(target, force)
             return
-        a.force, a.hold = force, ASSAULT_HOLD
-        self.add_log(f'{target.name} BESIEGED!', 'hurt')
-        self.add_log(f'It falls in {ASSAULT_HOLD:.0f}s', 'hurt')
+        if target.captain:
+            a.force = force
+            self.add_log(f'{target.name} BESIEGED!', 'hurt')
+            self.add_log('Its captain holds the line', 'hurt')
+        else:
+            self.assaults.remove(a)
+            self._overrun(target, force)
 
     def _defend(self, room, force):
         room.claimed = False
@@ -966,10 +1006,40 @@ class Game:
         self.add_log(f'{room.name}: HOLD IT!', 'hurt')
         self.flash, self.flash_kind = 0.3, 'heavy'
 
-    def _overrun(self, a):
-        target = a.target
+    def _assign_captain(self, room, at_player=False):
+        self.captains_spare -= 1
+        p = self.player
+        room.captain = Enemy(*self.clamp(p.x + 2, p.y), self.rng, kind=CAPTAIN)
+        self._post_captain(room, at_player)
+        self.add_log(f'A captain takes command ({self.captains_spare} spare)', 'kill')
+
+    def _post_captain(self, room, at_player=False):
+        c = room.captain
+        if not (c and c.alive):
+            return
+        c.state, c.target, c.windup, c.flash = 'chase', None, 0.0, 0.0
+        c.kbx = c.kby = 0.0
+        c.cooldown = max(c.cooldown, 0.5)
+        if not at_player:
+            c.x, c.y = self.width / 2, self.height * ASPECT / 2
+        if c not in self.allies:
+            self.allies.append(c)
+
+    def _lose_captain(self, room):
+        if room.captain:
+            room.captain = None
+            self.stats.captains_lost += 1
+            self.add_log(f'Captain lost: {room.name}', 'hurt')
+
+    def _return_ally(self, ally):
+        if ally.kind is CAPTAIN:
+            self.captains_spare += 1
+        else:
+            self.reserve += 1
+
+    def _overrun(self, target, force):
         target.claimed = False
-        target.garrison = a.force
+        target.garrison = force
         target.wave = 0
         target.left_at = self.time
         self.stats.rooms_lost += 1
@@ -1195,9 +1265,7 @@ class Game:
                 self.add_log('Defeated ' + ', '.join(parts), 'kill')
             self.floaters.append(Floater(f'KO x{kills}', p.x, p.y + ASPECT * 1.5, 'kill', 1.0))
         if killed.get('commander'):
-            healed = min(COMMANDER_KILL_HEAL, PLAYER_HP - p.hp)
-            p.hp += healed
-            self.add_log(f'COMMANDER DEFEATED! +{healed} HP', 'musou')
+            self.add_log('COMMANDER DEFEATED!', 'musou')
             self.add_log('No more reinforcements. Clear the room!', 'info')
             self.floaters.append(Floater('COMMANDER DOWN!', p.x, p.y - ASPECT * 3, 'musou', 1.8))
             self.flash, self.flash_kind = 0.3, 'heavy'
@@ -1223,12 +1291,17 @@ class Game:
         if ally.hp <= 0:
             ally.alive = False
             ally.corpse = CORPSE_TIME
-            self.stats.allies_lost += 1
+            if ally.kind is CAPTAIN:
+                self._lose_captain(self.room)
+            else:
+                self.stats.allies_lost += 1
 
     def _ally_hit(self, ally, e):
-        e.hp -= ALLY.damage
+        e.hp -= ally.kind.damage
         e.flash = 0.15
-        e.knock(normalize(e.x - ally.x, e.y - ally.y), ALLY_KNOCKBACK, ALLY_STAGGER)
+        knockback, stagger = (CAPTAIN_KNOCKBACK, CAPTAIN_STAGGER) if ally.kind is CAPTAIN else (ALLY_KNOCKBACK,
+                                                                                               ALLY_STAGGER)
+        e.knock(normalize(e.x - ally.x, e.y - ally.y), knockback, stagger)
         if e.hp <= 0:
             e.alive = False
             e.corpse = CORPSE_TIME
@@ -1606,10 +1679,10 @@ class Game:
                 a.windup -= dt
                 if a.windup <= 0:
                     t = a.target
-                    if t.alive and math.hypot(t.x - a.x, t.y - a.y) <= ALLY.hit_range:
+                    if t.alive and math.hypot(t.x - a.x, t.y - a.y) <= a.kind.hit_range:
                         self._ally_hit(a, t)
                     a.state = 'chase'
-                    a.cooldown = self.rng.uniform(*ALLY.cooldown)
+                    a.cooldown = self.rng.uniform(*a.kind.cooldown)
                 continue
             if not targets:
                 continue
@@ -1617,11 +1690,11 @@ class Game:
             if not (t and t.alive and math.hypot(t.x - a.x, t.y - a.y) < ALLY_FOCUS_RANGE):
                 t = a.target = min(targets, key=lambda e: (e.x - a.x) ** 2 + (e.y - a.y) ** 2)
             dist = math.hypot(t.x - a.x, t.y - a.y)
-            if dist > ALLY.reach * 0.8:
+            if dist > a.kind.reach * 0.8:
                 ux, uy = (t.x - a.x) / dist, (t.y - a.y) / dist
                 a.x, a.y = self.clamp(a.x + ux * a.speed * dt, a.y + uy * a.speed * dt)
-            if dist <= ALLY.reach and a.cooldown <= 0:
-                a.state, a.windup, a.target = 'windup', ALLY.windup, t
+            if dist <= a.kind.reach and a.cooldown <= 0:
+                a.state, a.windup, a.target = 'windup', a.kind.windup, t
 
     def _resolve_overlaps(self, alive):
         for i, a in enumerate(alive):

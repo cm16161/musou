@@ -31,8 +31,8 @@ chambers (`O`) and a chamber under threat (`!`, blinking).
 4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
    and the chamber is **claimed**: you gain its perk.
 
-Claiming a chamber and reinforcement waves do not heal you. The only healing is
-the +25 HP for killing a Commander.
+Nothing heals you during a mission: not claiming a chamber, not reinforcement
+waves, not killing a Commander. Your HP has to last the whole fortress.
 5. Each chamber you hold makes the next garrison and boss tougher, with one
    more Veteran.
 
@@ -42,14 +42,30 @@ Commander lives, the garrison also brings back one fallen soldier every 4s you
 are gone, up to full strength, so a detour costs you part of the fight you left.
 When you come back they have fallen back from the doorway you enter by.
 
-### Allies
+### Your army
 
-While you fight in a hostile chamber, every claimed chamber next door sends a
-squad of 3 allies (`a`) through its doorway, 2s after you enter and then every
-12s, keeping up to one squad per supporting doorway in the room. Allies attack
-the nearest soldier but leave the Commander to you, and soldiers fight
-back against whichever is nearer, you or an ally. Taking chambers that border
-the one you are attacking means more help.
+You have a fixed army for the whole mission: 24 allied soldiers and 4 captains
+by default (`--allies`, `--captains`). The HUD's `Army` line shows how many
+are spare. The dead are never replaced; survivors go back into reserve.
+
+**Allies.** While you fight in a hostile chamber, every claimed chamber next
+door sends a squad of 3 allies (`a`) from the reserve through its doorway, 2s
+after you enter and then every 12s, keeping up to one squad per supporting
+doorway in the room. Allies attack the nearest soldier but leave the Commander
+to you, and soldiers fight back against whichever is nearer, you or an ally.
+Taking chambers that border the one you are attacking means more help. When
+you leave a chamber, its surviving allies return to the reserve.
+
+**Captains.** Every chamber you claim (not the Camp) gets an allied captain
+(`K`, bold green) if one is spare; otherwise the log says so, and a captain
+takes it the next time you walk in with one to spare. A captain is a little
+tougher than a Veteran (200 HP, hits for 11 and staggers what it hits) but well
+short of a Commander. It stays in its chamber and keeps its wounds between your
+visits; the HUD shows its HP while you are there. Captains do not count
+towards the ally squads sent from next door.
+
+**A chamber is held while its captain or you are in it.** With neither, it is
+captured.
 
 ### Counterattacks
 
@@ -62,14 +78,21 @@ blinks `!` on the minimap and the minimap status counts down (`ATTACK 14s`).
 When the countdown ends, the assault force (18 strong at the default garrison
 size) arrives:
 
-- **If you are there**, it comes in through the doorway it is attacking from.
-  Defeat it to hold the chamber. Walking out mid-fight loses the chamber.
-- **If you are elsewhere**, it besieges the chamber, which falls 15s later
-  (`FALLS 9s`). Get there in time and you fight the force as if you had been
-  waiting. If it falls, its new garrison has no Commander, so retaking it has
-  no reinforcement waves.
+- **If you are there**, it comes in through the doorway it is attacking from,
+  and you and the captain fight it together. Defeat it to hold the chamber.
+  If the captain dies, you still hold the chamber for as long as you stay.
+  Walking out mid-fight loses the chamber: a surviving captain withdraws to
+  the reserve, and every ally there falls back to the nearest chamber you hold
+  (back into the reserve).
+- **If you are elsewhere**, the captain holds the chamber alone, losing 1 HP
+  per second for every soldier in the assault force (`CAPT 60%`). Get there
+  before it dies and you fight the force together. A chamber with no captain
+  falls the moment the assault arrives.
 - **Kill the marching Commander** before the countdown ends to call the attack
   off.
+
+A fallen chamber's new garrison has no Commander, so retaking it has no
+reinforcement waves.
 
 On a timed mission shorter than 10 minutes, the first attack, the gap between
 attacks and the warning all shrink with the time limit, down to half. The
@@ -146,8 +169,8 @@ Soldiers fight as squads rather than a mob:
 | Enemy | Glyph | Notes |
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
-| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Three in a chamber's starting garrison plus one per chamber you hold (scaled down with smaller garrisons); reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
-| Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
+| Veteran | `v` | About 3x HP, hits for 9 (3x an Infantry), slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Six in a chamber's starting garrison plus one per chamber you hold (scaled down with smaller garrisons); reinforcements are more likely to be Veterans as you progress (20% rising to 50%). |
+| Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter. |
 
 ## Run
 
@@ -161,6 +184,8 @@ python3 -m musou --board 3x2 --garrison 15 --time 5
 | `--board COLSxROWS` | `3x3` | Fortress size, from 1x2 up to 5x5. The Camp sits in the middle (rounded down and right). |
 | `--garrison N` | `30` | Soldiers plus Commander per chamber (at least 6). The reinforcement threshold, starting Veterans and counterattack size scale with it. |
 | `--time MINUTES` | none | Mission time limit. The HUD counts down (yellow under 1 minute, flashing red under 30s) and the mission fails at zero. Without a limit the HUD shows elapsed time. |
+| `--allies N` | `24` | Allied soldiers for the whole mission. |
+| `--captains N` | `4` | Allied captains for the whole mission. |
 | `--seed N` | random | Fixes the layout and spawns; restarting replays the same board. |
 
 Python 3.8+ with the standard library only. On Windows, first run `pip install windows-curses`.
@@ -198,6 +223,7 @@ makes movement feel smoother.
 | `- \| / \` next to `@` | Current aim direction |
 | `e` red | Infantry (bold while it is coming for you) |
 | `a` green | Ally (`A` while swinging) |
+| `K` bold green | Allied captain (inverted while swinging) |
 | `v` bold | Veteran |
 | `{C}` magenta | Commander (inverted while winding up a slam) |
 | red `.` ring | Commander slam danger zone |

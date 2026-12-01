@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
+from .game import ASPECT, CAPTAIN, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -243,7 +243,10 @@ class Renderer:
         for a in game.allies:
             if a.alive:
                 glyph = a.kind.windup_glyph if a.state == 'windup' else a.kind.glyph
-                self.cell(game, a.x, a.y, glyph, 'kill', curses.A_REVERSE if a.flash > 0 else 0)
+                extra = curses.A_REVERSE if a.flash > 0 or (a.kind is CAPTAIN and a.state == 'windup') else 0
+                if a.kind is CAPTAIN:
+                    extra |= curses.A_BOLD
+                self.cell(game, a.x, a.y, glyph, 'kill', extra)
 
         ax, ay = p.aim_cell
         self.cell(game, p.x + ax, p.y + ay * ASPECT, AIM_GLYPHS[p.aim_cell], 'aim', curses.A_BOLD)
@@ -390,14 +393,15 @@ class Renderer:
         if boss:
             line('CMDR  ', 'commander')
             self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
+        elif room.captain and room.captain.alive:
+            c = room.captain
+            line('CAPT  ', 'kill')
+            self.put(y, x + 6, f'[{bar(c.hp, c.max_hp, 18)}] {max(0, int(c.hp)):3d}', 'kill')
         elif not room.claimed:
             line('CMDR  none - clear the room!', 'kill')
         y += 1
-        r = game.last_result
-        if r:
-            line(f'Last  {r.name}: {r.hits} hit {r.kills} KO {r.damage} dmg'[:HUD_WIDTH])
-        else:
-            line('Last  -')
+        line(f'Army  {game.reserve} allies  {game.captains_spare} captains spare'[:HUD_WIDTH],
+             'kill' if game.reserve else 'hurt')
         y += 1
 
         line('-- Map ' + '-' * (HUD_WIDTH - 8), 'dim')
@@ -414,8 +418,8 @@ class Renderer:
         line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
         y += 1
         for text in ('WASD move  arrows aim  1-4 weapon',
-                     'SPACE light  H heavy  M musou',
-                     'a ally  e/v/{C} foes  Q quit'):
+                     'SPACE light H heavy M musou Q quit',
+                     'a ally K captain  e/v/{C} foes'):
             line(text)
             y += 1
 
@@ -433,12 +437,19 @@ class Renderer:
             style = 'hp_mid'
         self.put(y, x, f'T-{minutes:>3}:{seconds:02d}', style, extra)
 
+    @staticmethod
+    def _threat(a):
+        if not a.besieging:
+            return f'ATTACK {a.timer:.0f}s'
+        c = a.target.captain
+        return f'CAPT {max(0, int(100 * c.hp / c.max_hp))}%'
+
     def _minimap(self, game, x, y):
         """Draws the board and returns how many rows it used."""
         targets = {a.target for a in game.assaults}
         if game.assaults:
-            parts = [f'FALLS {a.hold:.0f}s' if a.besieging else f'ATTACK {a.timer:.0f}s'
-                     for a in sorted(game.assaults, key=lambda a: a.hold if a.besieging else a.timer)]
+            parts = [self._threat(a)
+                     for a in sorted(game.assaults, key=lambda a: (not a.besieging, a.timer))]
             status, status_style = ' | '.join(parts), 'hurt'
         else:
             status, status_style = f'Held {game.held}/{game.chambers_total}', 'kill'
@@ -487,6 +498,8 @@ class Renderer:
             f'Assaults held   {s.assaults_repelled:>6}',
             f'Enemies defeated {s.defeated:>5}',
             f'  by allies     {s.ally_kills:>6}',
+            f'Allies lost     {s.allies_lost:>6}',
+            f'Captains lost   {s.captains_lost:>6}',
             f'  veterans      {s.veterans:>6}',
             f'  commanders    {s.commanders:>6}',
             f'Attacks used    {s.attacks:>6}',

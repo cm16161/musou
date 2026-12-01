@@ -428,7 +428,7 @@ class EnemyTypes(unittest.TestCase):
         self.assertFalse(boss.alive)
         self.assertEqual(game.stats.commanders, 1)
         self.assertGreaterEqual(game.player.meter, g.COMMANDER.meter_on_kill)
-        self.assertEqual(game.player.hp, 50 + g.COMMANDER_KILL_HEAL)
+        self.assertEqual(game.player.hp, 50)
 
     def test_reinforcements_never_bring_another_boss(self):
         game = battle(seed=4)
@@ -634,18 +634,17 @@ class Territory(unittest.TestCase):
         run(game, g.ASSAULT_FIRST + 5)
         self.assertIsNone(game.assault)
 
-    def test_undefended_chamber_falls(self):
+    def test_chamber_without_a_captain_falls_on_arrival(self):
         game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1))
         assault = declare_assault(game)
         self.assertIs(assault.target, game.rooms[(2, 1)])
         self.assertIn((assault.source.gx, assault.source.gy), [(2, 0), (2, 2)])
         self.assertEqual(assault.timer, g.ASSAULT_WARNING)
-        run(game, g.ASSAULT_WARNING + 0.1)
+        run(game, g.ASSAULT_WARNING - 0.1)
         target = game.rooms[(2, 1)]
-        self.assertTrue(assault.besieging)
         self.assertTrue(target.claimed)
-        run(game, g.ASSAULT_HOLD)
+        run(game, 0.2)
         self.assertFalse(target.claimed)
         self.assertEqual(len(target.garrison), g.ASSAULT_SIZE)
         self.assertEqual(game.stats.rooms_lost, 1)
@@ -828,7 +827,7 @@ class Missions(unittest.TestCase):
         alive = game.alive_enemies()
         self.assertEqual(len(alive), 15)
         self.assertEqual(sum(e.kind is g.COMMANDER for e in alive), 1)
-        self.assertEqual(sum(e.kind is g.VETERAN for e in alive), 2)
+        self.assertEqual(sum(e.kind is g.VETERAN for e in alive), 3)
 
     def test_small_garrison_refills_to_its_own_size(self):
         game = Game(60, 24, seed=1, mission=g.Mission(3, 3, garrison=15, layout=g.CLASSIC_LAYOUT))
@@ -845,7 +844,7 @@ class Missions(unittest.TestCase):
         game = Game(60, 24, seed=1, mission=g.Mission(3, 3, garrison=15, layout=g.CLASSIC_LAYOUT))
         claim(game, (2, 1))
         declare_assault(game)
-        run(game, g.ASSAULT_WARNING + g.ASSAULT_HOLD + 0.1)
+        run(game, g.ASSAULT_WARNING + 0.1)
         self.assertEqual(len(game.rooms[(2, 1)].garrison), 9)
 
     def test_untimed_mission_has_no_deadline(self):
@@ -917,13 +916,17 @@ class Pressure(unittest.TestCase):
     def test_arriving_during_a_siege_saves_the_chamber(self):
         game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
-        claim(game, (2, 1))
+        game.enter_room((2, 1))
+        game.support_timer = math.inf
+        kill_all(game)
+        game.enter_room((1, 1))
         assault = declare_assault(game)
-        run(game, g.ASSAULT_WARNING + g.ASSAULT_HOLD - 2)
+        run(game, g.ASSAULT_WARNING + 2)
         self.assertTrue(assault.besieging)
         game.enter_room((2, 1))
         self.assertEqual(game.assaults, [])
         self.assertTrue(game.room.defending)
+        self.assertIn(game.room.captain, game.allies)
         self.assertEqual(len(game.alive_enemies()), g.ASSAULT_SIZE)
         kill_all(game)
         self.assertTrue(game.room.claimed)
@@ -937,6 +940,160 @@ class Pressure(unittest.TestCase):
         claim(game, (2, 1))
         self.assertEqual(declare_assault(game).timer, g.ASSAULT_WARNING_MIN)
         self.assertLessEqual(game.assault_timer, g.ASSAULT_INTERVAL[1] * 0.5)
+
+
+class Reserves(unittest.TestCase):
+    def test_ally_squads_draw_on_a_limited_reserve(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(allies=2, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((1, 0))
+        run(game, g.ALLY_FIRST + 0.1)
+        self.assertEqual(sum(a.kind is g.ALLY for a in game.allies), 2)
+        self.assertEqual(game.reserve, 0)
+        for a in game.allies:
+            a.alive = False
+        game.support_timer = 0
+        game.update(DT)
+        self.assertEqual(sum(a.alive for a in game.allies), 0)
+
+    def test_survivors_return_to_the_reserve_and_the_dead_do_not(self):
+        game = battle(room=(1, 0), allies=True)
+        run(game, g.ALLY_FIRST + 0.1)
+        sent = [a for a in game.allies if a.kind is g.ALLY]
+        self.assertEqual(game.reserve, g.ALLY_RESERVE - len(sent))
+        sent[0].alive = False
+        game.enter_room((1, 1))
+        self.assertEqual(game.reserve, g.ALLY_RESERVE - 1)
+
+
+class Captains(unittest.TestCase):
+    def claimed_with_captain(self, pos=(2, 1)):
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
+        game.player.invulnerable = 1e9
+        game.enter_room(pos)
+        game.support_timer = math.inf
+        kill_all(game)
+        self.assertTrue(game.rooms[pos].claimed)
+        return game
+
+    def test_captain_sits_between_veteran_and_commander(self):
+        for stat in ('hp', 'damage'):
+            self.assertGreater(getattr(g.CAPTAIN, stat), getattr(g.VETERAN, stat))
+            self.assertLess(getattr(g.CAPTAIN, stat), getattr(g.COMMANDER, stat) * 0.8)
+
+    def test_claiming_posts_a_captain(self):
+        game = self.claimed_with_captain()
+        captain = game.rooms[(2, 1)].captain
+        self.assertIs(captain.kind, g.CAPTAIN)
+        self.assertIn(captain, game.allies)
+        self.assertIsNone(game.rooms[game.home].captain)
+
+    def test_captain_keeps_its_wounds_between_visits(self):
+        game = self.claimed_with_captain()
+        captain = game.rooms[(2, 1)].captain
+        captain.hp = 50
+        game.enter_room((1, 1))
+        self.assertNotIn(captain, game.allies)
+        game.enter_room((2, 1))
+        self.assertIn(captain, game.allies)
+        self.assertEqual(captain.hp, 50)
+
+    def test_captain_fights_beside_you_in_a_defence(self):
+        game = self.claimed_with_captain()
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        self.assertTrue(game.room.defending)
+        captain = game.rooms[(2, 1)].captain
+        run(game, 3)
+        self.assertIsNotNone(captain.target)
+        self.assertIn(captain.target, game.enemies)
+
+    def test_captain_holds_a_besieged_chamber_until_it_falls(self):
+        game = self.claimed_with_captain()
+        captain = game.rooms[(2, 1)].captain
+        game.enter_room((1, 1))
+        assault = declare_assault(game)
+        run(game, assault.timer + 0.1)
+        self.assertTrue(assault.besieging)
+        run(game, 5)
+        self.assertTrue(game.rooms[(2, 1)].claimed)
+        self.assertAlmostEqual(captain.hp, g.CAPTAIN.hp - 5 * g.ASSAULT_SIZE * g.CAPTAIN_SIEGE_DAMAGE, delta=2)
+        run(game, captain.hp / (g.ASSAULT_SIZE * g.CAPTAIN_SIEGE_DAMAGE) + 0.1)
+        self.assertIsNone(game.rooms[(2, 1)].captain)
+        self.assertEqual(game.stats.captains_lost, 1)
+        self.assertFalse(game.rooms[(2, 1)].claimed)
+        self.assertEqual(game.assaults, [])
+
+    def test_walking_out_of_a_defence_sends_the_captain_back_to_reserve(self):
+        game = self.claimed_with_captain()
+        self.assertEqual(game.captains_spare, g.CAPTAIN_RESERVE - 1)
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        game.enter_room((1, 1))
+        self.assertIsNone(game.rooms[(2, 1)].captain)
+        self.assertEqual(game.stats.captains_lost, 0)
+        self.assertEqual(game.captains_spare, g.CAPTAIN_RESERVE)
+
+    def test_chamber_holds_while_you_defend_it_after_its_captain_falls(self):
+        game = self.claimed_with_captain((1, 0))
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        game.support_timer = 0
+        game.update(DT)
+        sent = sum(a.kind is g.ALLY for a in game.allies)
+        self.assertGreater(sent, 0)
+        captain = game.room.captain
+        game._hurt_ally(captain, captain.hp)
+        self.assertIsNone(game.room.captain)
+        self.assertEqual(game.stats.captains_lost, 1)
+        self.assertTrue(game.room.defending)
+        self.assertEqual(game.stats.rooms_lost, 0)
+        kill_all(game)
+        self.assertTrue(game.room.claimed)
+        self.assertEqual(game.stats.assaults_repelled, 1)
+
+    def test_leaving_a_captainless_defence_loses_the_chamber_and_allies_fall_back(self):
+        game = self.claimed_with_captain((1, 0))
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        game.support_timer = 0
+        game.update(DT)
+        captain = game.room.captain
+        game._hurt_ally(captain, captain.hp)
+        sent = sum(a.alive and a.kind is g.ALLY for a in game.allies)
+        reserve = game.reserve
+        game.enter_room((1, 1))
+        self.assertFalse(game.rooms[(1, 0)].claimed)
+        self.assertEqual(game.stats.rooms_lost, 1)
+        self.assertEqual(game.reserve, reserve + sent)
+
+    def test_captains_are_limited(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(captains=1, layout=g.CLASSIC_LAYOUT))
+        game.player.invulnerable = 1e9
+        for pos in ((2, 1), (0, 1)):
+            game.enter_room(pos)
+            game.support_timer = math.inf
+            kill_all(game)
+        self.assertIsNotNone(game.rooms[(2, 1)].captain)
+        self.assertIsNone(game.rooms[(0, 1)].captain)
+        self.assertEqual(game.captains_spare, 0)
+
+    def test_spare_captain_takes_an_empty_chamber_on_your_next_visit(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(captains=0, layout=g.CLASSIC_LAYOUT))
+        claim(game, (2, 1))
+        game.captains_spare = 1
+        game.enter_room((2, 1))
+        self.assertIsNotNone(game.rooms[(2, 1)].captain)
+        self.assertEqual(game.captains_spare, 0)
+
+    def test_captains_do_not_count_against_ally_squads(self):
+        game = self.claimed_with_captain((1, 0))
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        self.assertTrue(game.room.defending)
+        self.assertIn(game.rooms[(1, 0)].captain, game.allies)
+        game.support_timer = 0
+        game.update(DT)
+        self.assertEqual(sum(a.kind is g.ALLY for a in game.allies), g.ALLY_SQUAD)
 
 
 class Weapons(unittest.TestCase):
