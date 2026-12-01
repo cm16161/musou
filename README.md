@@ -102,6 +102,27 @@ every direction.
 
 ## Enemies
 
+Soldiers fight as squads rather than a mob:
+
+- **Line** squads (two per garrison) form a shield wall about 7 cells away,
+  facing you.
+- **Flank** squads swing round to your sides, so backing away from the line
+  does not get you clear. With your back to a wall they wrap only as far as the
+  walls allow.
+- The **guard** squad rings the Commander and only joins in when you get within
+  9 cells of it.
+- Only 4 soldiers at a time break formation to attack you (drawn **bold**).
+  Each strikes once, then returns to its place and the next steps up.
+  Soldiers in formation still strike if you walk into reach.
+- Formations give ground slowly, so charging a line crashes into it.
+- A squad cut down to 40% breaks and falls back to guard the Commander. When
+  the Commander dies, its guards surround you instead.
+- The Commander holds its post until you come within 12 cells, hurt it, or
+  break every squad but its guard. Reinforcements keep coming while it lives,
+  so push through to it.
+- Reinforcements rebuild the battle line first, then the flanks, then surround
+  you. Soldiers break formation to fight allies that come within 5 cells.
+
 | Enemy | Glyph | Notes |
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
@@ -147,7 +168,7 @@ makes movement feel smoother.
 |---|---|
 | `@` | You (flashes red when hit, inverted during Musou invulnerability) |
 | `- \| / \` next to `@` | Current aim direction |
-| `e` red | Infantry |
+| `e` red | Infantry (bold while it is coming for you) |
 | `a` green | Ally (`A` while swinging) |
 | `v` bold | Veteran |
 | `{C}` magenta | Commander (inverted while winding up a slam) |

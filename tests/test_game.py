@@ -49,26 +49,112 @@ class SpawnAndPursuit(unittest.TestCase):
         for e in game.enemies:
             self.assertTrue(0 <= e.x <= game.max_x and 0 <= e.y <= game.max_y)
 
-    def test_all_enemies_pursue(self):
+    def test_garrison_is_organised_into_squads(self):
         game = battle(seed=3)
-        game.player.invulnerable = 1e9
-        p = game.player
-        before = [math.hypot(e.x - p.x, e.y - p.y) for e in game.enemies]
-        run(game, 3)
-        after = [math.hypot(e.x - p.x, e.y - p.y) for e in game.enemies]
-        closer = sum(1 for b, a in zip(before, after) if a < b - 3)
-        self.assertEqual(closer, 30)
+        squads = {e.squad for e in game.enemies if e.kind is not g.COMMANDER}
+        self.assertNotIn(None, squads)
+        roles = sorted(sq.role for sq in squads)
+        self.assertEqual(roles, ['flank', 'flank', 'guard', 'line', 'line'])
+        self.assertEqual({sq.side for sq in squads if sq.role == 'flank'}, {-1, 1})
 
-    def test_crowd_spreads_and_surrounds(self):
-        game = battle(seed=5)
+    def test_soldiers_form_up_instead_of_swarming(self):
+        game = Game(60, 24, seed=5)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
         game.player.invulnerable = 1e9
         run(game, 8)
         p = game.player
-        cells = {(int(e.x), int(e.y / ASPECT)) for e in game.enemies}
-        self.assertGreaterEqual(len(cells), 28, 'enemies stacked into the same cells')
+        alive = game.alive_enemies()
+        cells = {(int(e.x), int(e.y / ASPECT)) for e in alive}
+        self.assertGreaterEqual(len(cells), len(alive) - 2, 'enemies stacked into the same cells')
+        close = sum(math.hypot(e.x - p.x, e.y - p.y) < 4 for e in alive)
+        self.assertLessEqual(close, g.MAX_ENGAGED + 2, 'the whole crowd rushed the player')
+        holding = [e for e in alive if e.slot and not e.engaged]
+        self.assertGreater(len(holding), 15)
+        near_slot = sum(math.hypot(e.x - e.slot[0], e.y - e.slot[1]) < 3 for e in holding)
+        self.assertGreater(near_slot, len(holding) * 0.6, 'soldiers are not holding formation')
+
+    def test_flanks_spread_around_the_player(self):
+        game = Game(60, 24, seed=5)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
+        game.player.x = game.width / 2
+        game.player.y = game.height * ASPECT / 2
+        game.player.invulnerable = 1e9
+        run(game, 8)
+        p = game.player
         octants = {int((math.atan2(e.y - p.y, e.x - p.x) + math.pi) / (math.pi / 4)) % 8
-                   for e in game.enemies if math.hypot(e.x - p.x, e.y - p.y) < 8}
-        self.assertGreaterEqual(len(octants), 7, f'not surrounded, octants={octants}')
+                   for e in game.alive_enemies() if math.hypot(e.x - p.x, e.y - p.y) < 10}
+        self.assertGreaterEqual(len(octants), 5, f'only attacked from one side, octants={octants}')
+
+    def test_only_a_few_soldiers_engage_at_once(self):
+        game = battle(seed=2)
+        game.player.invulnerable = 1e9
+        for _ in range(10 * g.FPS):
+            game.update(DT)
+            engaged = sum(e.engaged for e in game.alive_enemies() if e.squad)
+            self.assertLessEqual(engaged, g.MAX_ENGAGED)
+
+    def test_engaged_soldier_returns_to_formation_after_striking(self):
+        game = Game(60, 24, seed=5)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
+        game.player.invulnerable = 1e9
+        for _ in range(20 * g.FPS):
+            game.update(DT)
+            striker = next((e for e in game.alive_enemies()
+                            if e.squad and e.engaged and e.state == 'windup' and e.windup <= DT), None)
+            if striker:
+                break
+        self.assertIsNotNone(striker)
+        game.update(DT)
+        self.assertFalse(striker.engaged)
+
+    def test_commander_holds_back_until_provoked(self):
+        game = Game(60, 24, seed=1)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
+        game.player.invulnerable = 1e9
+        boss = game.commander()
+        start = (boss.x, boss.y)
+        run(game, 5)
+        self.assertFalse(boss.engaged)
+        self.assertLess(math.hypot(boss.x - start[0], boss.y - start[1]), 3)
+        boss.hp -= 1
+        game.update(DT)
+        self.assertTrue(boss.engaged)
+
+    def test_broken_squad_falls_back_to_the_commander(self):
+        game = Game(60, 24, seed=1)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
+        line = next(e.squad for e in game.enemies if e.squad and e.squad.role == 'line')
+        members = [e for e in game.enemies if e.squad is line]
+        for e in members[:-2]:
+            e.alive = False
+        game.update(DT)
+        self.assertEqual(line.role, 'guard')
+        boss = game.commander()
+        for e in members[-2:]:
+            self.assertAlmostEqual(math.hypot(e.slot[0] - boss.x, e.slot[1] - boss.y), g.GUARD_RANGE, delta=1.5)
+
+    def test_guards_surround_the_player_once_the_commander_falls(self):
+        game = Game(60, 24, seed=1)
+        game.enter_room((1, 0), via='N')
+        game.support_timer = math.inf
+        guards = next(e.squad for e in game.enemies if e.squad and e.squad.role == 'guard')
+        game.commander().alive = False
+        game.update(DT)
+        self.assertEqual(guards.role, 'ring')
+
+    def test_reinforcements_rebuild_the_line_first(self):
+        game = battle(seed=4)
+        game.player.invulnerable = 1e9
+        for e in game.alive_enemies():
+            if e.squad and e.squad.role in ('line', 'guard'):
+                e.alive = False
+        run(game, g.REINFORCE_WARNING + 0.2)
+        self.assertTrue(any(e.squad.role == 'line' for e in game.alive_enemies() if e.squad))
 
 
 class Attacks(unittest.TestCase):
@@ -195,7 +281,8 @@ class EnemyDamage(unittest.TestCase):
         self.assertEqual(game.player.hp, 0)
 
     def test_survives_long_enough_to_experiment(self):
-        game = battle(seed=2)
+        game = Game(60, 24, seed=2)
+        game.enter_room((1, 0), via='N')
         run(game, 15)
         self.assertGreater(game.player.hp, 0)
 

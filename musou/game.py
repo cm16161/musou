@@ -20,7 +20,6 @@ ARROW_SPEED = 60.0
 ARROW_STEP = 0.5   # collision substep, smaller than a cell so arrows can't skip a target
 
 ENEMY_COUNT = 30
-ENEMY_GROUPS = 5
 REINFORCE_THRESHOLD = 15
 REINFORCE_WARNING = 2.5
 REINFORCE_GROUP = 6
@@ -35,6 +34,22 @@ VETERAN_CHANCE = (0.10, 0.04, 0.35)   # base, per wave, cap
 COMMANDER_KILL_HEAL = 25
 MAX_ATTACKERS = 3
 ENEMY_ATTACK_GAP = 0.5
+# Soldiers hold formation and only a few at a time break off to fight the player.
+SQUAD_ROLES = (('flank', -1), ('line', 1), ('guard', 1), ('line', 1), ('flank', 1))
+MAX_ENGAGED = 4
+ENGAGE_GAP = 0.3
+ENGAGE_TIMEOUT = 4.0
+LINE_RANGE = 7.0
+FLANK_RANGE = 8.0
+FLANK_ANGLE = 100.0      # degrees either side of the line squads' bearing
+RING_RANGE = 8.0
+GUARD_RANGE = 4.0
+FORMATION_SPACING = 2.3
+RETREAT_FACTOR = 0.3    # soldiers give ground slowly, so a charging player crashes into their formation
+ROUT_FRACTION = 0.4      # a squad down to this share of its men falls back to the Commander
+GUARD_AGGRO = 9.0        # guards join the fight once the player is this close to their Commander
+COMMANDER_AGGRO = 12.0
+SKIRMISH_RANGE = 5.0     # soldiers break formation to fight allies this close
 SEPARATION_FACTOR = 1.18   # separation force reaches this far beyond touching
 SEPARATION_STRENGTH = 18.0
 PLAYER_PERSONAL_SPACE = 1.9
@@ -72,6 +87,7 @@ ALLY_SQUAD = 3
 BARRACKS_SQUAD_BONUS = 2
 ALLY_KNOCKBACK = 0.8
 ALLY_STAGGER = 0.25
+ALLY_FOCUS_RANGE = 8.0   # allies stick with their target until it dies or gets this far away
 
 ASSAULT_FIRST = 45.0
 ASSAULT_INTERVAL = (40.0, 60.0)
@@ -314,8 +330,13 @@ class Enemy:
         self.kbx = self.kby = 0.0
         self.flash = 0.0
         self.corpse = 0.0
-        self.orbit = rng.choice((-1, 1))
         self.target = None
+        self.squad = None
+        self.slot = None
+        self.post = None
+        self.engaged = False
+        self.engaged_for = 0.0
+        self.returning = False
 
     @property
     def tumbling(self):
@@ -346,6 +367,13 @@ class Room:
     wave: int = 0
     left_at: float = 0.0
     defending: bool = False   # an assault arrived while the player was here
+
+
+@dataclass(eq=False)
+class Squad:
+    role: str        # line | flank | guard | ring
+    size: int
+    side: int = 1    # which flank
 
 
 @dataclass(eq=False)
@@ -456,6 +484,7 @@ class Game:
         self.buffered = None
         self.pending_weapon = None
         self.next_enemy_attack = 0.0
+        self.next_engage = 0.0
         self._damage_log = None
         self.reinforce_timer = 0.0
         self.reinforce_points = []
@@ -575,7 +604,7 @@ class Game:
             return
         survivors = [e for e in self.enemies if e.alive]
         for e in survivors:
-            e.state, e.target = 'chase', None
+            e.state, e.target, e.engaged, e.returning = 'chase', None, False, False
             e.kbx = e.kby = e.flash = 0.0
         room.garrison = survivors
         room.wave = self.room_wave
@@ -635,19 +664,23 @@ class Game:
         soldiers = ENEMY_COUNT - 1
         veterans = set(rng.sample(range(soldiers), min(soldiers, INITIAL_VETERANS + self.held)))
         enemies = []
-        for g in range(ENEMY_GROUPS):
+        groups = len(SQUAD_ROLES)
+        for g, (role, side) in enumerate(SQUAD_ROLES):
             if spread >= 2 * math.pi:
-                angle = away + g * spread / ENEMY_GROUPS
+                angle = away + (g - groups // 2) * spread / groups
             else:
-                angle = away - spread / 2 + g * spread / (ENEMY_GROUPS - 1)
+                angle = away - spread / 2 + g * spread / (groups - 1)
             angle += rng.uniform(-0.2, 0.2)
             gx = cx + math.cos(angle) * self.width * 0.38
             gy = cy + math.sin(angle) * self.height * ASPECT * 0.38
-            count = soldiers // ENEMY_GROUPS + (1 if g < soldiers % ENEMY_GROUPS else 0)
+            count = soldiers // groups + (1 if g < soldiers % groups else 0)
+            squad = Squad(role, count, side)
             for _ in range(count):
                 x, y = self.clamp(gx + rng.uniform(-3.5, 3.5), gy + rng.uniform(-3.5, 3.5))
                 kind = VETERAN if len(enemies) in veterans else INFANTRY
-                enemies.append(Enemy(x, y, rng, level, kind))
+                e = Enemy(x, y, rng, level, kind)
+                e.squad = squad
+                enemies.append(e)
         bx = cx + math.cos(away) * self.width * 0.25
         by = cy + math.sin(away) * self.height * ASPECT * 0.25
         enemies.append(Enemy(*self.clamp(bx, by), rng, level, COMMANDER))
@@ -700,7 +733,7 @@ class Game:
         remaining = self._wave_size(alive)
         for i, (gx, gy) in enumerate(self.reinforce_points):
             count = math.ceil(remaining / (len(self.reinforce_points) - i))
-            self.enemies.extend(self._squad(gx, gy, count, level))
+            self.enemies.extend(self._raise_squad(gx, gy, count, level, *self._needed_role()))
             remaining -= count
         self.reinforce_points = []
 
@@ -708,15 +741,29 @@ class Game:
         missing = ENEMY_COUNT - alive
         return math.ceil(missing / 2) if self._near(self.room, 'gate') else missing
 
-    def _squad(self, x, y, count, level, spread=3.0):
+    def _raise_squad(self, x, y, count, level, role, side=1, spread=3.0):
         base, growth, cap = VETERAN_CHANCE
         veteran_chance = min(cap, base + growth * (level - 1))
-        squad = []
+        squad = Squad(role, count, side)
+        members = []
         for _ in range(count):
             kind = VETERAN if self.rng.random() < veteran_chance else INFANTRY
             sx, sy = self.clamp(x + self.rng.uniform(-spread, spread), y + self.rng.uniform(-spread, spread))
-            squad.append(Enemy(sx, sy, self.rng, level, kind))
-        return squad
+            e = Enemy(sx, sy, self.rng, level, kind)
+            e.squad = squad
+            members.append(e)
+        return members
+
+    def _needed_role(self):
+        """Reinforcements rebuild the battle line first, then the flanks, then encircle the player."""
+        squads = {e.squad for e in self.alive_enemies() if e.squad}
+        lines = sum(sq.role == 'line' for sq in squads)
+        flanks = [sq.side for sq in squads if sq.role == 'flank']
+        if lines < 2:
+            return 'line', 1
+        if len(flanks) < 2:
+            return 'flank', -flanks[0] if flanks else 1
+        return 'ring', 1
 
     # ------------------------------------------------------------ territory
 
@@ -791,7 +838,10 @@ class Game:
         target = a.target
         target.claimed = False
         x, y = self.door_point(self._side_towards(target, a.source), inset=3.0)
-        force = self._squad(x, y, ASSAULT_SIZE, self._level(), spread=5.0)
+        level, third = self._level(), ASSAULT_SIZE // 3
+        force = (self._raise_squad(x, y, ASSAULT_SIZE - 2 * third, level, 'line', spread=5.0)
+                 + self._raise_squad(x, y, third, level, 'flank', -1, spread=5.0)
+                 + self._raise_squad(x, y, third, level, 'flank', 1, spread=5.0))
         if target is self.room:
             target.defending = True
             self.enemies.extend(force)
@@ -1197,20 +1247,120 @@ class Game:
             self._apply_knockback(e, dt)
 
     def _enemy_target(self, e, allies):
-        """Soldiers fight whichever of the player and the allies is nearest; the Commander only wants the player."""
+        """Soldiers break off to fight an ally close by; otherwise they, and always the Commander, want the player."""
         p = self.player
         if e.kind is COMMANDER or not allies:
             return p
         nearest = min(allies, key=lambda a: (a.x - e.x) ** 2 + (a.y - e.y) ** 2)
-        if math.hypot(nearest.x - e.x, nearest.y - e.y) < math.hypot(p.x - e.x, p.y - e.y):
+        d = math.hypot(nearest.x - e.x, nearest.y - e.y)
+        if d < SKIRMISH_RANGE and d < math.hypot(p.x - e.x, p.y - e.y):
             return nearest
         return p
+
+    # ----------------------------------------------------------- formations
+
+    def _plan_formations(self, alive):
+        """Gives every soldier in a squad a place to stand."""
+        p = self.player
+        boss = self.commander()
+        squads = {}
+        for e in alive:
+            e.slot = None
+            if e.squad:
+                squads.setdefault(e.squad, []).append(e)
+        for sq, members in squads.items():
+            if sq.role in ('line', 'flank') and boss and len(members) <= sq.size * ROUT_FRACTION:
+                sq.role = 'guard'
+                self.add_log('A squad breaks and falls back', 'kill')
+            elif sq.role == 'guard' and not boss:
+                sq.role = 'ring'
+
+        def bearing(members):
+            cx = sum(e.x for e in members) / len(members)
+            cy = sum(e.y for e in members) / len(members)
+            return normalize(cx - p.x, cy - p.y)
+
+        lines = [m for sq, m in squads.items() if sq.role == 'line']
+        main = normalize(sum(bearing(m)[0] for m in lines), sum(bearing(m)[1] for m in lines))
+        if main == (0.0, 0.0):
+            main = bearing([boss]) if boss else (1.0, 0.0)
+        ring = []
+        for sq, members in squads.items():
+            if sq.role == 'line':
+                b = bearing(members)
+                if b == (0.0, 0.0):
+                    b = main
+                axis = (-b[1], b[0])
+                cx, cy = p.x + b[0] * LINE_RANGE, p.y + b[1] * LINE_RANGE
+                members.sort(key=lambda e: (e.x - p.x) * axis[0] + (e.y - p.y) * axis[1])
+                for i, e in enumerate(members):
+                    offset = (i - (len(members) - 1) / 2) * FORMATION_SPACING
+                    e.slot = (cx + axis[0] * offset, cy + axis[1] * offset)
+            elif sq.role == 'flank':
+                r = FLANK_RANGE
+                # Swing round as far as the walls allow, or the flank piles up against the wall beside the player.
+                for angle in (FLANK_ANGLE, 75.0, 50.0, 25.0):
+                    fx, fy = rotate(main, angle * sq.side)
+                    if 1.0 <= p.x + fx * r <= self.max_x - 1.0 and 1.0 <= p.y + fy * r <= self.max_y - 1.0:
+                        break
+                self._arc(members, p.x, p.y, r, math.atan2(fy, fx), FORMATION_SPACING / r)
+            elif sq.role == 'guard':
+                self._arc(members, boss.x, boss.y, GUARD_RANGE, 0.0, 2 * math.pi / len(members))
+            else:
+                ring.extend(members)
+        if ring:
+            self._arc(ring, p.x, p.y, RING_RANGE, 0.0, 2 * math.pi / len(ring))
+        if boss and not boss.engaged:
+            if boss.post is None:
+                boss.post = (boss.x, boss.y)
+            boss.slot = boss.post
+        for e in alive:
+            if e.slot:
+                e.slot = self.clamp(*e.slot)
+
+    @staticmethod
+    def _arc(members, ox, oy, radius, centre, step):
+        """Spreads members along an arc around (ox, oy) centred on angle `centre`, keeping their order around it."""
+        members.sort(key=lambda e: (math.atan2(e.y - oy, e.x - ox) - centre + math.pi) % (2 * math.pi))
+        for i, e in enumerate(members):
+            a = centre + (i - (len(members) - 1) / 2) * step
+            e.slot = (ox + math.cos(a) * radius, oy + math.sin(a) * radius)
+
+    def _update_engagement(self, alive, dt):
+        """Hands out the few places in the fight: the nearest ready soldier steps up when one frees."""
+        p = self.player
+        engaged = 0
+        for e in alive:
+            if e.engaged and e.squad:
+                e.engaged_for += dt
+                if e.engaged_for > ENGAGE_TIMEOUT and e.state != 'windup':
+                    e.engaged, e.returning = False, True
+                else:
+                    engaged += 1
+        if engaged >= MAX_ENGAGED or self.time < self.next_engage:
+            return
+        boss = self.commander()
+        guards_fight = (boss is None or math.hypot(boss.x - p.x, boss.y - p.y) < GUARD_AGGRO
+                        or all(e.squad.role == 'guard' for e in alive if e.squad))
+        candidates = [e for e in alive if e.squad and not e.engaged and e.state == 'chase' and e.cooldown <= 0
+                      and (guards_fight or e.squad.role != 'guard')]
+        if candidates:
+            e = min(candidates, key=lambda e: (e.x - p.x) ** 2 + (e.y - p.y) ** 2)
+            e.engaged, e.engaged_for = True, 0.0
+            self.next_engage = self.time + ENGAGE_GAP
+
+    def _commander_advances(self, boss, alive):
+        p = self.player
+        return (math.hypot(boss.x - p.x, boss.y - p.y) < COMMANDER_AGGRO or boss.hp < boss.max_hp
+                or not any(e.squad and e.squad.role != 'guard' for e in alive))
 
     def _update_enemies(self, dt):
         p = self.player
         alive = self.alive_enemies()
         allies = [a for a in self.allies if a.alive]
         bodies = alive + allies
+        self._plan_formations(alive)
+        self._update_engagement(alive, dt)
         attackers = sum(1 for e in alive if e.state == 'windup' and e.target is p and e.kind.uses_attack_slot)
         for e in self.enemies:
             e.flash = max(0.0, e.flash - dt)
@@ -1250,10 +1400,29 @@ class Game:
                     e.cooldown = self.rng.uniform(*kind.cooldown)
                     if target is p and kind.uses_attack_slot:
                         attackers -= 1
+                    if target is p and e.squad:
+                        e.engaged, e.returning = False, True
             else:
-                if dist > kind.reach * 0.8:
+                if kind is COMMANDER and not e.engaged and self._commander_advances(e, alive):
+                    e.engaged = True
+                    self.add_log('The Commander advances!', 'hurt')
+                loose = e.squad is None and kind is not COMMANDER
+                fighting = loose or e.engaged or target is not p
+                if fighting and dist > kind.reach * 0.8:
                     seek = 1.0
-                if dist <= kind.reach and e.cooldown <= 0:
+                elif not fighting and e.slot:
+                    sx, sy = e.slot[0] - e.x, e.slot[1] - e.y
+                    sd = math.hypot(sx, sy)
+                    if sd < 1.0:
+                        e.returning = False
+                    if sd > 0.4:
+                        pace = e.speed * min(1.0, sd / 1.5)
+                        if not e.returning and math.hypot(e.slot[0] - p.x, e.slot[1] - p.y) > math.hypot(e.x - p.x, e.y - p.y) + 0.5:
+                            pace *= RETREAT_FACTOR
+                        vx += sx / sd * pace
+                        vy += sy / sd * pace
+                # Soldiers holding formation still strike a player who walks into reach.
+                if dist <= kind.reach and e.cooldown <= 0 and (fighting or target is p):
                     if target is not p or not kind.uses_attack_slot:
                         e.state, e.windup = 'windup', kind.windup
                     elif attackers < MAX_ATTACKERS and self.time >= self.next_enemy_attack:
@@ -1265,7 +1434,6 @@ class Game:
             vy += uy * e.speed * seek
 
             sx = sy = 0.0
-            crowd = 0
             for o in bodies:
                 if o is e:
                     continue
@@ -1274,7 +1442,6 @@ class Game:
                 radius = (kind.radius + o.kind.radius) * SEPARATION_FACTOR
                 if od >= radius:
                     continue
-                crowd += 1
                 if od < 1e-3:
                     angle = self.rng.uniform(0, 2 * math.pi)
                     ox, oy, od = math.cos(angle), math.sin(angle), 1.0
@@ -1290,12 +1457,6 @@ class Game:
                 sy += py / pdist * push * 2
             vx += sx * SEPARATION_STRENGTH
             vy += sy * SEPARATION_STRENGTH
-
-            # Crowded enemies near the player slide sideways so the mob wraps
-            # around the player instead of piling up on the approach side.
-            if e.state == 'chase' and crowd and dist < 7:
-                vx += -uy * e.orbit * e.speed * 0.6
-                vy += ux * e.orbit * e.speed * 0.6
 
             if e.state == 'windup':
                 vx *= 0.3
@@ -1328,7 +1489,9 @@ class Game:
                 continue
             if not targets:
                 continue
-            t = min(targets, key=lambda e: (e.x - a.x) ** 2 + (e.y - a.y) ** 2)
+            t = a.target
+            if not (t and t.alive and math.hypot(t.x - a.x, t.y - a.y) < ALLY_FOCUS_RANGE):
+                t = a.target = min(targets, key=lambda e: (e.x - a.x) ** 2 + (e.y - a.y) ** 2)
             dist = math.hypot(t.x - a.x, t.y - a.y)
             if dist > ALLY.reach * 0.8:
                 ux, uy = (t.x - a.x) / dist, (t.y - a.y) / dist

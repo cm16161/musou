@@ -264,7 +264,7 @@ class Renderer:
                 glyph, style = kind.windup_glyph, 'windup'
             else:
                 glyph, style = kind.glyph, 'veteran' if kind is VETERAN else 'enemy'
-            extra = curses.A_REVERSE | curses.A_BOLD if e.flash > 0 else 0
+            extra = curses.A_REVERSE | curses.A_BOLD if e.flash > 0 else curses.A_BOLD if e.engaged else 0
             self.cell(game, e.x, e.y, glyph, style, extra)
 
         if boss:
