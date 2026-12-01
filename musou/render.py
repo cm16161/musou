@@ -5,8 +5,12 @@ import math
 import textwrap
 
 from .game import ASPECT, CAPTAIN, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
+from .run import FLOORS as RUN_FLOORS
 
 HUD_WIDTH = 34
+RUN_MAP_WIDTH = 40
+RUN_NODE_SPACING = 9
+RUN_FLOOR_GAP = 3
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
 MIN_FIELD_H, MAX_FIELD_H = 12, 26
 MIN_COLS = MIN_FIELD_W + 2 + 1 + HUD_WIDTH
@@ -102,7 +106,8 @@ class Renderer:
         if 0 <= col < game.width and 0 <= row < game.height:
             self.put(row + 1, col + 1, glyph, style, extra)
 
-    def draw(self, game):
+    def draw(self, game, footer='R restart    Q quit'):
+        self.footer = footer
         self.frame += 1
         self.scr.erase()
         rows, cols = self.scr.getmaxyx()
@@ -294,7 +299,7 @@ class Renderer:
         if boss:
             extra = curses.A_REVERSE if boss.flash > 0 or boss.state == 'windup' else 0
             style = 'hurt' if boss.state == 'windup' else 'stagger' if boss.state == 'stagger' else 'commander'
-            for i, glyph in enumerate('{C}'):
+            for i, glyph in enumerate('{W}' if boss.warlord else '{C}'):
                 self.cell(game, boss.x - 1 + i, boss.y, glyph, style, extra)
 
         if p.hurt_flash > 0:
@@ -413,7 +418,7 @@ class Renderer:
         y += 1
         boss = game.commander()
         if boss:
-            line('CMDR  ', 'commander')
+            line('WARLD ' if boss.warlord else 'CMDR  ', 'commander')
             self.put(y, x + 6, f'[{bar(boss.hp, boss.max_hp, 18)}] {boss.hp:3d}', 'commander')
         elif room.captain and room.captain.alive:
             c = room.captain
@@ -506,26 +511,32 @@ class Renderer:
                 self.put(y + gy, x + gx * cell + 1, glyph, style, extra)
         return max(m.rows, len(legend))
 
-    def _boon_menu(self, game):
-        width = min(game.width, 56)
-        wrap = width - 9
-        lines = [('*** CHOOSE A BOON ***', 'title'), ('', 'info')]
-        for i, boon in enumerate(game.offer, start=1):
-            lines.append((f'{i}  {boon.name}', 'musou'))
-            lines += [(f'   {text}', 'info') for text in textwrap.wrap(boon.text, wrap)]
-            replaced = game.replaces(boon)
+    @staticmethod
+    def _offer_lines(title, offer, replaces, wrap):
+        lines = [(f'*** {title} ***', 'title'), ('', 'info')]
+        for i, option in enumerate(offer, start=1):
+            lines.append((f'{i}  {option.name}', 'musou'))
+            lines += [(f'   {text}', 'info') for text in textwrap.wrap(option.text, wrap)]
+            replaced = replaces(option)
             if replaced:
                 lines.append((f'   replaces {replaced.name}', 'hurt'))
             lines.append(('', 'info'))
-        lines.append((f'Press 1-{len(game.offer)}', 'dim'))
-        top = max(1, (game.height + 2 - len(lines) - 2) // 2)
-        left = max(1, (game.width + 2 - width) // 2)
-        self.put(top, left, '+' + '-' * (width - 2) + '+', 'musou')
+        lines.append((f'Press 1-{len(offer)}', 'dim'))
+        return lines
+
+    def _box(self, lines, width, top, left, frame='musou'):
+        self.put(top, left, '+' + '-' * (width - 2) + '+', frame)
         for i, (text, style) in enumerate(lines, start=1):
-            self.put(top + i, left, '|', 'musou')
+            self.put(top + i, left, '|', frame)
             self.put(top + i, left + 1, ' ' + text.ljust(width - 3), style, curses.A_BOLD if style != 'info' else 0)
-            self.put(top + i, left + width - 1, '|', 'musou')
-        self.put(top + len(lines) + 1, left, '+' + '-' * (width - 2) + '+', 'musou')
+            self.put(top + i, left + width - 1, '|', frame)
+        self.put(top + len(lines) + 1, left, '+' + '-' * (width - 2) + '+', frame)
+
+    def _boon_menu(self, game):
+        width = min(game.width, 56)
+        lines = self._offer_lines('CHOOSE A BOON', game.offer, game.replaces, width - 9)
+        top = max(1, (game.height + 2 - len(lines) - 2) // 2)
+        self._box(lines, width, top, max(1, (game.width + 2 - width) // 2))
 
     def _overlay(self, game):
         s = game.stats
@@ -559,7 +570,7 @@ class Renderer:
             f'Shatters        {s.shatters:>6}',
             f'Status kills    {s.status_kills:>6}',
             '',
-            'R restart    Q quit',
+            self.footer,
         ]
         width = max(len(l) for l in lines) + 4
         top = max(1, (game.height + 2 - len(lines) - 2) // 2)
@@ -570,3 +581,109 @@ class Renderer:
             self.put(top + i, left, '| ' + text.ljust(width - 4) + ' |', style if i == 1 else 'info',
                      curses.A_BOLD if i == 1 else 0)
         self.put(top + len(lines) + 1, left, '+' + '-' * (width - 2) + '+', style)
+
+    # -------------------------------------------------------------------- run
+
+    def draw_run(self, run):
+        self.frame += 1
+        self.scr.erase()
+        rows, cols = self.scr.getmaxyx()
+        if cols < MIN_COLS or rows < MIN_ROWS:
+            self.put(0, 0, f'Terminal too small: need {MIN_COLS}x{MIN_ROWS}, have {cols}x{rows}')
+        else:
+            self._run_map(run)
+            self._run_panel(run, RUN_MAP_WIDTH + 3)
+            if run.state == 'reward':
+                lines = self._offer_lines(run.reward_title.upper(), run.offer, run.replaces, 47)
+                self._box(lines, 56, max(1, (rows - len(lines) - 2) // 2), max(0, (min(cols, 90) - 56) // 2))
+            elif run.state in ('won', 'lost'):
+                self._run_end(run, rows, cols)
+        self.scr.noutrefresh()
+        curses.doupdate()
+
+    @staticmethod
+    def _node_position(node, floor_size):
+        x = RUN_MAP_WIDTH // 2 + round((node.index - (floor_size - 1) / 2) * RUN_NODE_SPACING)
+        return x, 2 + (RUN_FLOORS - 1 - node.floor) * RUN_FLOOR_GAP
+
+    def _run_map(self, run):
+        floor = min(run.floor + (run.state == 'map'), RUN_FLOORS)
+        self.put(0, 1, f'THE FORTRESS ROAD - floor {floor}/{RUN_FLOORS}', 'title')
+        positions = {n: self._node_position(n, len(floor)) for floor in run.floors for n in floor}
+        taken = set(run.path)
+        for node, (x, y) in positions.items():
+            for child in node.children:
+                cx, cy = positions[child]
+                on_path = node in taken and child in taken
+                for step in range(1, RUN_FLOOR_GAP):
+                    t = step / RUN_FLOOR_GAP
+                    glyph = '|' if cx == x else '/' if cx > x else '\\'
+                    self.put(round(y + (cy - y) * t), 1 + round(x + (cx - x) * t), glyph,
+                             'kill' if on_path else 'dim', curses.A_BOLD if on_path else 0)
+        choices = run.choices() if run.state == 'map' else []
+        here = run.path[-1] if run.path else None
+        for node, (x, y) in positions.items():
+            if node is here:
+                self.put(y, 1 + x, '@', 'player', curses.A_REVERSE)
+            elif node in taken:
+                self.put(y, 1 + x, node.glyph, 'kill', curses.A_BOLD)
+            elif node in choices:
+                self.put(y, x, str(choices.index(node) + 1), 'title', curses.A_BOLD)
+                self.put(y, 1 + x, node.glyph, 'musou', curses.A_REVERSE | curses.A_BOLD)
+            else:
+                self.put(y, 1 + x, node.glyph, 'hurt' if node.kind == 'boss' else 'dim')
+
+    def _run_panel(self, run, x):
+        y = 0
+        line = lambda text, style='info', extra=0: self.put(y, x, text[:HUD_WIDTH], style, extra)
+        line('RUN', 'title')
+        y += 1
+        hp_style = 'hp_ok' if run.hp > 50 else 'hp_mid' if run.hp > 25 else 'hp_low'
+        line('HP    ')
+        self.put(y, x + 6, f'[{bar(run.hp, PLAYER_HP, 18)}] {run.hp:3d}', hp_style)
+        y += 1
+        line('Boon  ' + ' '.join(f'{slot[0].upper()}:{STATUS_SHORT.get(getattr(run.boons.get(slot), "status", None), "---")}'
+                                 for slot in ('light', 'finisher', 'musou'))
+             + (f' +{len(run.upgrades)}' if run.upgrades else ''), 'musou' if run.boons else 'dim')
+        y += 1
+        line(f'Army  {run.allies} allies  {run.captains} captains', 'kill' if run.allies else 'hurt')
+        y += 2
+        if run.state == 'map':
+            line('-- Choose your next fight ' + '-' * (HUD_WIDTH - 27), 'dim')
+            y += 1
+            for i, node in enumerate(run.choices(), start=1):
+                fight, reward = node.summary()
+                line(f'{i} {node.name}', 'title')
+                y += 1
+                line(f'  {fight}')
+                y += 1
+                line(f'  {reward}', 'kill')
+                y += 1
+        y = max(y + 1, 18)
+        line('-- Legend ' + '-' * (HUD_WIDTH - 11), 'dim')
+        y += 1
+        line('B battle  E elite  R rest  W boss', 'dim')
+        y += 1
+        line('@ you   1-4 choose   Q quit', 'dim')
+
+    def _run_end(self, run, rows, cols):
+        s = run.stats
+        minutes, seconds = divmod(int(s.time), 60)
+        won = run.state == 'won'
+        lines = [
+            ('*** THE WARLORD FALLS: RUN WON ***' if won else '*** RUN OVER ***', 'kill' if won else 'hurt'),
+            ('', 'info'),
+            (f'Floor reached   {run.floor}/{RUN_FLOORS}', 'info'),
+            (f'Missions        {s.missions}', 'info'),
+            (f'Battle time     {minutes}:{seconds:02d}', 'info'),
+            (f'Enemies beaten  {s.defeated}', 'info'),
+            (f'Damage taken    {s.damage_taken}', 'info'),
+            (f'Boons           {len(run.boons) + len(run.upgrades)}', 'info'),
+            ('', 'info'),
+            ('R new run    Q quit', 'dim'),
+        ]
+        if not won and run.lost_to:
+            lines.insert(2, (f'Fell in a {run.lost_to.name.lower()} on floor {run.lost_to.floor + 1}', 'hurt'))
+        width = 40
+        self._box(lines, width, max(1, (rows - len(lines) - 2) // 2), max(0, (min(cols, 90) - width) // 2),
+                  'kill' if won else 'hurt')

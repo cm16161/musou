@@ -1600,3 +1600,167 @@ class Input(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+from musou import run as rn  # noqa: E402
+
+
+def won(game):
+    game.state = 'victory'
+    return game
+
+
+class RunMap(unittest.TestCase):
+    def test_floors_climb_to_a_single_boss(self):
+        for seed in range(20):
+            run = rn.Run(seed)
+            self.assertEqual(len(run.floors), rn.FLOORS)
+            self.assertEqual([n.kind for n in run.floors[-1]], [rn.BOSS])
+            self.assertTrue(all(n.kind == rn.BATTLE for n in run.floors[0]))
+            self.assertTrue(all(n.kind == rn.REST for n in run.floors[-2]))
+            self.assertTrue(any(n.kind == rn.REST for n in run.floors[2]))
+
+    def test_every_node_is_reachable_and_leads_on(self):
+        for seed in range(20):
+            run = rn.Run(seed)
+            for lower, upper in zip(run.floors, run.floors[1:]):
+                self.assertTrue(all(n.children for n in lower))
+                self.assertEqual({c for n in lower for c in n.children}, set(upper))
+
+    def test_paths_never_cross(self):
+        for seed in range(50):
+            run = rn.Run(seed)
+            for lower in run.floors[:-1]:
+                edges = [(n.index, c.index) for n in lower for c in n.children]
+                for a, b in edges:
+                    for c, d in edges:
+                        self.assertFalse(a < c and b > d, f'seed {seed}: {(a, b)} crosses {(c, d)}')
+
+    def test_paths_branch_somewhere(self):
+        branching = sum(any(len(n.children) > 1 for floor in rn.Run(s).floors for n in floor) for s in range(20))
+        self.assertEqual(branching, 20)
+
+    def test_node_missions_follow_their_kind(self):
+        run = rn.Run(1)
+        nodes = [n for floor in run.floors for n in floor]
+        boss = nodes[-1].mission()
+        self.assertTrue(boss.warlord)
+        self.assertEqual((boss.cols, boss.rows), (3, 3))
+        for n in nodes:
+            if n.kind == rn.ELITE:
+                self.assertGreater(n.mission().veteran_scale, 1)
+                self.assertIn(n.board, rn.ELITE_BOARDS)
+            if n.kind == rn.BATTLE:
+                self.assertEqual(n.mission().time_limit, rn.BATTLE_TIME)
+                self.assertIn(n.reward, g.STATUSES)
+
+
+class RunFlow(unittest.TestCase):
+    def started(self, seed=1):
+        run = rn.Run(seed)
+        self.assertEqual(run.state, 'reward')
+        run.pick(0)
+        self.assertEqual(run.state, 'map')
+        return run
+
+    def test_a_run_opens_with_a_starting_boon(self):
+        run = self.started()
+        self.assertEqual(len(run.boons), 1)
+
+    def test_only_connected_nodes_can_be_chosen(self):
+        run = self.started()
+        run.choose(0)
+        first = run.path[-1]
+        run.finish(won(run.start(60, 24)))
+        run.pick(0)
+        self.assertEqual(run.choices(), first.children)
+
+    def test_the_mission_carries_the_runs_hp_boons_and_army(self):
+        run = self.started()
+        run.hp, run.allies, run.captains = 55, 10, 2
+        run.choose(0)
+        game = run.start(60, 24)
+        self.assertEqual(game.player.hp, 55)
+        self.assertEqual(game.boons, run.boons)
+        self.assertEqual((game.reserve, game.captains_spare), (10, 2))
+        self.assertEqual(game.state, 'playing')
+
+    def test_winning_carries_back_hp_and_survivors_then_offers_the_nodes_boon(self):
+        run = self.started()
+        run.choose(0)
+        node = run.node
+        game = run.start(60, 24)
+        game.player.hp = 70
+        game.reserve = 20
+        game.allies = [Enemy(10, 10, game.rng, kind=g.ALLY)]
+        game.rooms[(0, 0)].captain = Enemy(10, 10, game.rng, kind=g.CAPTAIN)
+        run.finish(won(game))
+        self.assertEqual(run.hp, 70)
+        self.assertEqual(run.allies, 21)
+        self.assertEqual(run.captains, game.captains_spare + 1)
+        self.assertEqual(run.state, 'reward')
+        favoured = [b for b in run.offer if node.reward in (b.status, *b.requires)]
+        self.assertEqual(len(favoured), len(run.offer))
+
+    def test_elites_also_give_a_captain(self):
+        run = self.started()
+        node = run.floors[1][0]
+        node.kind = rn.ELITE
+        node.board = (3, 2)
+        run.path, run.node = [run.floors[0][0], node], node
+        game = run.start(60, 24)
+        run.finish(won(game))
+        self.assertEqual(run.captains, game.captains_spare + rn.ELITE_CAPTAINS)
+
+    def test_losing_a_mission_ends_the_run(self):
+        run = self.started()
+        run.choose(0)
+        game = run.start(60, 24)
+        game.state = 'timeout'
+        run.finish(game)
+        self.assertEqual(run.state, 'lost')
+        self.assertIs(run.lost_to, run.path[-1])
+
+    def test_rest_heals_or_recruits(self):
+        run = self.started()
+        rest = rn.Node(2, 0, rn.REST)
+        run.path = [run.floors[0][0], run.floors[1][0]]
+        run.path[-1].children = [rest]
+        run.hp = 30
+        run.choose(0)
+        self.assertEqual(run.state, 'reward')
+        run.pick(0)
+        self.assertEqual(run.hp, 30 + rn.REST_HEAL)
+        self.assertEqual(run.state, 'map')
+        allies, captains = run.allies, run.captains
+        run.path[-1].children = [rest]
+        run.path.pop()
+        run.choose(0)
+        run.pick(1)
+        self.assertEqual((run.allies, run.captains), (allies + rn.RECRUIT_ALLIES, captains + 1))
+
+    def test_beating_the_boss_wins_the_run(self):
+        run = self.started()
+        boss = run.floors[-1][0]
+        run.path, run.node = run.floors[0][:1] + [boss], boss
+        game = run.start(60, 24)
+        self.assertIsNotNone(game.warlord_room)
+        run.finish(won(game))
+        self.assertEqual(run.state, 'won')
+
+
+class Warlord(unittest.TestCase):
+    def test_the_farthest_chamber_holds_a_warlord(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(warlord=True, layout=g.CLASSIC_LAYOUT))
+        self.assertEqual(game.warlord_room, (2, 2))
+        game.enter_room((2, 2))
+        boss = game.commander()
+        self.assertTrue(boss.warlord)
+        self.assertEqual(boss.max_hp, g.COMMANDER.hp * g.WARLORD_HP)
+        game.enter_room((1, 0))
+        self.assertFalse(game.commander().warlord)
+
+    def test_elite_missions_field_more_veterans(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(veteran_scale=1.5, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((1, 0))
+        self.assertEqual(sum(e.kind is g.VETERAN for e in game.enemies), round(g.INITIAL_VETERANS * 1.5))

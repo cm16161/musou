@@ -123,6 +123,7 @@ CONDUCTOR_RANGE = 8.0
 OVERLOAD_DAMAGE = 20
 OVERLOAD_RADIUS = 4.0
 ARC_TIME = 0.2
+WARLORD_HP = 3
 ENEMY_TURN_RATE = 4.0    # radians per second; slow enough that a dash past a soldier leaves its back open
 BACKSTAB_COS = 0.5       # a hit lands from behind within 60 degrees of the target's back
 BACKSTAB_DAMAGE = 2.0
@@ -306,6 +307,22 @@ BOONS = tuple(Boon(f'{status}-{slot}', f'{STATUS_NAMES[status]} {SLOT_NAMES[slot
 BOONS_BY_KEY = {b.key: b for b in BOONS}
 BOON_CHOICES = 3
 
+
+def draw_boons(rng, boons, upgrades, status=None):
+    """Up to three boons not yet held; a duo comes first when one is available.
+
+    `status` narrows the offer to boons that apply or build on that status, when any are left.
+    """
+    owned = {b.status for b in boons.values()}
+    held = set(boons.values())
+    pool = [b for b in BOONS if b not in held and b.key not in upgrades and set(b.requires) <= owned]
+    if status:
+        pool = [b for b in pool if status in (b.status, *b.requires)] or pool
+    duos = [b for b in pool if len(b.requires) > 1]
+    offer = rng.sample(duos, min(1, len(duos)))
+    rest = [b for b in pool if b not in offer]
+    return offer + rng.sample(rest, min(BOON_CHOICES - len(offer), len(rest)))
+
 COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0, kind='enemy')
 OVERLOAD_FX = AttackSpec('Overload', 'circle', OVERLOAD_RADIUS, 180, 0, 0, 0, 0, 0, 0, 0, 0.3, 0, kind='heavy')
 
@@ -456,6 +473,7 @@ class Enemy:
         self.chill = 0
         self.chill_time = 0.0
         self.frozen = 0.0
+        self.warlord = False
 
     @property
     def tumbling(self):
@@ -498,6 +516,8 @@ class Mission:
     allies: int = ALLY_RESERVE
     captains: int = CAPTAIN_RESERVE
     boons: bool = False           # offer a choice of boons at the start and after every claim
+    veteran_scale: float = 1.0    # multiplies each garrison's starting Veterans
+    warlord: bool = False         # the chamber farthest from the Camp is held by a Warlord
     layout: tuple = None          # ((pos, perk), ...) for every chamber; None draws a new one each run
 
     def __post_init__(self):
@@ -645,6 +665,11 @@ class Game:
         self.player = Player(width / 2, height * ASPECT / 2)
         self.rooms = self._build_rooms()
         self.room = self.rooms[self.home]
+        self.warlord_room = None
+        if self.mission.warlord:
+            hx, hy = self.home
+            self.warlord_room = max((pos for pos in self.rooms if pos != self.home),
+                                    key=lambda pos: (abs(pos[0] - hx) + abs(pos[1] - hy), pos))
         self.room_wave = 0
         self.enemies = []
         self.allies = []
@@ -836,6 +861,8 @@ class Game:
         elif room.garrison is None:
             self.enemies = self._spawn_garrison()
             self.add_log(f'Storming {room.name}!', 'hurt')
+            if (room.gx, room.gy) == self.warlord_room:
+                self.add_log('The WARLORD holds this chamber!', 'hurt')
             self.flash, self.flash_kind = 0.15, 'heavy'
         else:
             self.enemies = room.garrison
@@ -933,14 +960,8 @@ class Game:
         return key in self.upgrades
 
     def _offer_boons(self):
-        """Pause and offer a choice of boons; duos come first when one is available."""
-        owned = self.statuses()
-        held = set(self.boons.values())
-        pool = [b for b in BOONS if b not in held and b.key not in self.upgrades and set(b.requires) <= owned]
-        duos = [b for b in pool if len(b.requires) > 1]
-        offer = self.rng.sample(duos, min(1, len(duos)))
-        rest = [b for b in pool if b not in offer]
-        offer += self.rng.sample(rest, min(BOON_CHOICES - len(offer), len(rest)))
+        """Pause the mission for a choice of boons."""
+        offer = draw_boons(self.rng, self.boons, self.upgrades)
         if offer:
             self.offer = offer
             self.state = 'boon'
@@ -971,7 +992,7 @@ class Game:
         else:
             away, spread = math.atan2(cy - p.y, cx - p.x), math.pi
         soldiers = self.mission.garrison - 1
-        veteran_count = round((INITIAL_VETERANS + self.held) * self.mission.scale)
+        veteran_count = round((INITIAL_VETERANS + self.held) * self.mission.scale * self.mission.veteran_scale)
         veterans = set(rng.sample(range(soldiers), min(soldiers, veteran_count)))
         enemies = []
         groups = len(SQUAD_ROLES)
@@ -993,7 +1014,11 @@ class Game:
                 enemies.append(e)
         bx = cx + math.cos(away) * self.width * 0.25
         by = cy + math.sin(away) * self.height * ASPECT * 0.25
-        enemies.append(Enemy(*self.clamp(bx, by), rng, level, COMMANDER))
+        commander = Enemy(*self.clamp(bx, by), rng, level, COMMANDER)
+        if (self.room.gx, self.room.gy) == self.warlord_room:
+            commander.warlord = True
+            commander.hp = commander.max_hp = commander.max_hp * WARLORD_HP
+        enemies.append(commander)
         return enemies
 
     def commander(self):

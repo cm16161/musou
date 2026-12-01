@@ -3,6 +3,33 @@
 A terminal top-down action sandbox: one powerful warrior storming a fortress
 of chambers, each held by a garrison and its Commander.
 
+## The run
+
+`python3 -m musou` starts a run: a Slay the Spire style road of missions from
+a first battle to a boss. You pick a starting boon, then climb six floors,
+choosing each next stop from the nodes your current one links to (press the
+number shown beside it). Paths branch but never cross.
+
+| Node | What it is | Reward |
+|---|---|---|
+| `B` Battle | A small fortress (2x2, 3x2, 2x3, 4x1 or 5x1), 14 + floor soldiers per chamber, 5 minutes | A boon, favouring the status shown on the node |
+| `E` Elite | A 3x2 or 2x3 fortress, 18 + floor per chamber, 50% more Veterans, 6 minutes | A boon as above, plus a captain |
+| `R` Rest | No fight | Recover 40 HP, or recruit 8 allies and a captain |
+| `W` Boss | The full 3x3 fortress, 20 per chamber, 12 minutes; the chamber farthest from the Camp is held by a **Warlord** (`{W}`), a Commander with 3x HP | Win the run |
+
+Floor 1 is all battles, floor 3 always has a rest, and the floor before the
+boss is all rest stops. The panel beside the map describes each node you can
+choose.
+
+Your HP, boons and army carry from mission to mission. Nothing heals you
+during a mission, allies and captains you lose stay lost, and survivors
+(including captains still holding chambers) rejoin the army when you win.
+Losing a mission ends the run. Within a run, boons come only from the
+starting choice and mission rewards, not from claiming chambers.
+
+When a mission ends, press R to continue the run (or to see the summary after
+a defeat).
+
 ## The fortress
 
 The fortress is a grid of chambers, 3x3 by default (see [Run](#run) for other
@@ -165,9 +192,11 @@ Shadow Storm. The Axe, Bow and Magic Musous cover every direction.
 
 ## Boons and statuses
 
-Every mission opens with a choice of 3 boons, and each chamber you claim offers
-another (not repelling an assault, and not the final claim). The game and the
-mission timer pause while you choose; press 1-3. `--no-boons` turns this off.
+In a run, boons come from the starting choice and mission rewards (see
+[The run](#the-run)). In a single mission (`--single`), the mission opens with
+a choice of 3 boons, and each chamber you claim offers another (not repelling
+an assault, and not the final claim). The game and the mission timer pause
+while you choose; press 1-3. `--no-boons` turns this off.
 
 **Status boons** give one kind of attack a status. There are three slots,
 **Lights**, **Finishers** (C1-C4) and **Musou**, and a slot holds one status:
@@ -226,18 +255,22 @@ Soldiers fight as squads rather than a mob:
 
 ```
 python3 -m musou
-python3 -m musou --board 3x2 --garrison 15 --time 5
+python3 -m musou --single --board 3x2 --garrison 15 --time 5
 ```
+
+With no options it starts a run. `--single` plays one mission instead, set up
+by the other options (which only apply with `--single`, apart from `--seed`).
 
 | Option | Default | Effect |
 |---|---|---|
+| `--single` | off | Play a single mission instead of a run. |
 | `--board COLSxROWS` | `3x3` | Fortress size, from 1x2 up to 5x5. The Camp sits in the middle (rounded down and right). |
 | `--garrison N` | `30` | Soldiers plus Commander per chamber (at least 6). The reinforcement threshold, starting Veterans and counterattack size scale with it. |
 | `--time MINUTES` | none | Mission time limit. The HUD counts down (yellow under 1 minute, flashing red under 30s) and the mission fails at zero. Without a limit the HUD shows elapsed time. |
 | `--allies N` | `24` | Allied soldiers for the whole mission. |
 | `--captains N` | `4` | Allied captains for the whole mission. |
 | `--no-boons` | off | Play without boon choices. |
-| `--seed N` | random | Fixes the layout and spawns; restarting replays the same board. |
+| `--seed N` | random | Fixes the run's map, or the single mission's layout, and spawns; restarting replays them. |
 
 Python 3.8+ with the standard library only. On Windows, first run `pip install windows-curses`.
 The terminal needs at least 67x14; 100x28 or larger is best.
@@ -294,6 +327,7 @@ makes movement feel smoother.
 
 - `musou/game.py`: simulation (player, weapons, arrows, enemies, allies, chambers, counterattacks, combat log, stats). No curses here; all tuning constants are at the top.
 - `musou/input.py`: key handling, held-key emulation and diagonal chords.
-- `musou/render.py`: curses battlefield, HUD and end screens.
+- `musou/run.py`: the run: map generation, node missions, rewards and what carries between missions. No curses.
+- `musou/render.py`: curses battlefield, HUD, run map and end screens.
 - `musou/__main__.py`: fixed 30 FPS loop.
 - `tests/test_game.py`: headless tests covering the acceptance criteria.
