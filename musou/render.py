@@ -652,7 +652,7 @@ class Renderer:
             line('-- Choose your next fight ' + '-' * (HUD_WIDTH - 27), 'dim')
             y += 1
             for i, node in enumerate(run.choices(), start=1):
-                fight, reward = node.summary()
+                fight, reward = run.summary(node)
                 line(f'{i} {node.name}', 'title')
                 y += 1
                 line(f'  {fight}')

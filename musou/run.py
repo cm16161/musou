@@ -1,7 +1,7 @@
 """A run: a Slay the Spire style tree of missions from the first battle to the boss. Pure logic, no curses."""
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .game import (ALLY, ALLY_RESERVE, CAPTAIN_RESERVE, PLAYER_HP, STATUS_NAMES, STATUSES, Game, Mission,
                    draw_boons)
@@ -57,19 +57,23 @@ class Node:
     def glyph(self):
         return KIND_GLYPHS[self.kind]
 
-    def mission(self):
+    def mission(self, board=None, garrison=None):
+        """`board` and `garrison`, when given, override the node's own."""
         if self.kind == BOSS:
-            return Mission(3, 3, garrison=BOSS_GARRISON, time_limit=BOSS_TIME, warlord=True)
-        if self.kind == ELITE:
-            return Mission(*self.board, garrison=ELITE_GARRISON + self.floor, time_limit=ELITE_TIME,
-                           veteran_scale=ELITE_VETERANS)
-        return Mission(*self.board, garrison=BATTLE_GARRISON + self.floor, time_limit=BATTLE_TIME)
+            m = Mission(3, 3, garrison=BOSS_GARRISON, time_limit=BOSS_TIME, warlord=True)
+        elif self.kind == ELITE:
+            m = Mission(*self.board, garrison=ELITE_GARRISON + self.floor, time_limit=ELITE_TIME,
+                        veteran_scale=ELITE_VETERANS)
+        else:
+            m = Mission(*self.board, garrison=BATTLE_GARRISON + self.floor, time_limit=BATTLE_TIME)
+        cols, rows = board or (m.cols, m.rows)
+        return replace(m, cols=cols, rows=rows, garrison=garrison or m.garrison)
 
-    def summary(self):
+    def summary(self, board=None, garrison=None):
         """One line describing the fight and one describing the reward."""
         if self.kind == REST:
             return 'No fight', f'Recover {REST_HEAL} HP or recruit'
-        m = self.mission()
+        m = self.mission(board, garrison)
         minutes = int(m.time_limit) // 60
         fight = f'{m.cols}x{m.rows}, {m.garrison}/chamber, {minutes}:00'
         if self.kind == BOSS:
@@ -135,7 +139,9 @@ def build_floors(rng):
 
 
 class Run:
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, board=None, garrison=None):
+        """`board` and `garrison` override every fight's, for trying the run quickly on tiny fortresses."""
+        self.board, self.garrison = board, garrison
         self.rng = random.Random(seed)
         self.floors = build_floors(self.rng)
         self.path = []             # nodes taken so far
@@ -158,6 +164,9 @@ class Run:
     @property
     def floor(self):
         return len(self.path)
+
+    def summary(self, node):
+        return node.summary(self.board, self.garrison)
 
     def choices(self):
         return self.floors[0] if not self.path else self.path[-1].children
@@ -187,10 +196,8 @@ class Run:
 
     def start(self, width, height):
         """The Game for the current node, carrying the run's HP, boons and army into it."""
-        m = self.node.mission()
-        mission = Mission(m.cols, m.rows, garrison=m.garrison, time_limit=m.time_limit, allies=self.allies,
-                          captains=self.captains, veteran_scale=m.veteran_scale, warlord=m.warlord)
-        game = Game(width, height, self.node.seed, mission)
+        m = self.node.mission(self.board, self.garrison)
+        game = Game(width, height, self.node.seed, replace(m, allies=self.allies, captains=self.captains))
         game.player.hp = self.hp
         game.boons = dict(self.boons)
         game.upgrades = set(self.upgrades)

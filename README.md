@@ -259,13 +259,16 @@ python3 -m musou --single --board 3x2 --garrison 15 --time 5
 ```
 
 With no options it starts a run. `--single` plays one mission instead, set up
-by the other options (which only apply with `--single`, apart from `--seed`).
+by the other options. In a run, `--board` and `--garrison` override every
+fight, the boss included, which makes for quick runs to try the map and
+progression: `python3 -m musou --board 2x1` gives every fight a single
+chamber. The other mission options only apply with `--single`.
 
 | Option | Default | Effect |
 |---|---|---|
 | `--single` | off | Play a single mission instead of a run. |
-| `--board COLSxROWS` | `3x3` | Fortress size, from 1x2 up to 5x5. The Camp sits in the middle (rounded down and right). |
-| `--garrison N` | `30` | Soldiers plus Commander per chamber (at least 6). The reinforcement threshold, starting Veterans and counterattack size scale with it. |
+| `--board COLSxROWS` | `3x3` | Fortress size, from 1x2 up to 5x5. The Camp sits in the middle (rounded down and right). In a run, overrides every fight's board. |
+| `--garrison N` | `30` | Soldiers plus Commander per chamber (at least 6). The reinforcement threshold, starting Veterans and counterattack size scale with it. In a run, overrides every fight's garrison. |
 | `--time MINUTES` | none | Mission time limit. The HUD counts down (yellow under 1 minute, flashing red under 30s) and the mission fails at zero. Without a limit the HUD shows elapsed time. |
 | `--allies N` | `24` | Allied soldiers for the whole mission. |
 | `--captains N` | `4` | Allied captains for the whole mission. |

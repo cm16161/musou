@@ -1764,3 +1764,32 @@ class Warlord(unittest.TestCase):
         game = Game(60, 24, seed=1, mission=g.Mission(veteran_scale=1.5, layout=g.CLASSIC_LAYOUT))
         game.enter_room((1, 0))
         self.assertEqual(sum(e.kind is g.VETERAN for e in game.enemies), round(g.INITIAL_VETERANS * 1.5))
+
+
+class RunOverrides(unittest.TestCase):
+    def test_board_override_shrinks_every_fight_including_the_boss(self):
+        run = rn.Run(1, board=(2, 1))
+        fights = [n for floor in run.floors for n in floor if n.kind != rn.REST]
+        for n in fights:
+            m = n.mission(run.board, run.garrison)
+            self.assertEqual((m.cols, m.rows), (2, 1))
+            self.assertTrue(run.summary(n)[0].startswith('2x1'))
+        boss = run.floors[-1][0]
+        run.pick(0)
+        run.path, run.node = run.floors[0][:1] + [boss], boss
+        game = run.start(60, 24)
+        self.assertEqual(game.chambers_total, 1)
+        self.assertEqual(game.warlord_room, (0, 0))
+
+    def test_garrison_override_keeps_each_fights_other_settings(self):
+        run = rn.Run(1, garrison=8)
+        node = run.floors[0][0]
+        m = node.mission(run.board, run.garrison)
+        self.assertEqual(m.garrison, 8)
+        self.assertEqual((m.cols, m.rows), node.board)
+        self.assertEqual(m.time_limit, rn.BATTLE_TIME)
+
+    def test_without_overrides_fights_keep_their_own_boards(self):
+        run = rn.Run(1)
+        node = run.floors[0][0]
+        self.assertEqual(node.mission(run.board, run.garrison), node.mission())

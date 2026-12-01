@@ -16,8 +16,9 @@ from .render import Renderer, field_size
 from .run import Run
 
 
-def loop(scr, mission, seed):
-    """Plays a run of missions, or the one `mission` when it is given."""
+def loop(scr, mission, seed, overrides):
+    """Plays a run of missions, or the one `mission` when it is given. `overrides` (board, garrison) apply to
+    every fight in a run."""
     try:
         curses.curs_set(0)
     except curses.error:
@@ -27,7 +28,7 @@ def loop(scr, mission, seed):
     renderer = Renderer(scr)
     handler = InputHandler()
     campaign = mission is None
-    run = Run(seed) if campaign else None
+    run = Run(seed, *overrides) if campaign else None
     game = None if campaign else Game(*field_size(*scr.getmaxyx()), seed, mission)
 
     dt = 1.0 / FPS
@@ -55,7 +56,7 @@ def loop(scr, mission, seed):
                     elif action == 'weapon' and run.state == 'reward':
                         run.pick(value)
                     elif action == 'restart' and run.state in ('won', 'lost'):
-                        run = Run(seed)
+                        run = Run(seed, *overrides)
                     continue
                 if game.state == 'boon' and action != 'aim':
                     if action == 'weapon':
@@ -105,10 +106,12 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='python3 -m musou', description='Musou combat prototype. Plays a run of '
                                      'missions up to a boss; --single plays one mission set up by the other options.')
     parser.add_argument('--single', action='store_true', help='play a single mission instead of a run')
-    parser.add_argument('--board', type=board_size, default=(3, 3), metavar='COLSxROWS',
-                        help=f'fortress size, up to {MAX_BOARD_SIDE}x{MAX_BOARD_SIDE} (default 3x3)')
-    parser.add_argument('--garrison', type=int, default=ENEMY_COUNT,
-                        help=f'soldiers plus Commander per chamber (default {ENEMY_COUNT})')
+    parser.add_argument('--board', type=board_size, metavar='COLSxROWS',
+                        help=f'fortress size, up to {MAX_BOARD_SIDE}x{MAX_BOARD_SIDE} (default 3x3); in a run, '
+                        'overrides every fight')
+    parser.add_argument('--garrison', type=int,
+                        help=f'soldiers plus Commander per chamber (default {ENEMY_COUNT}); in a run, '
+                        'overrides every fight')
     parser.add_argument('--time', type=float, default=0.0, metavar='MINUTES',
                         help='mission time limit in minutes; 0 for none (default)')
     parser.add_argument('--allies', type=int, default=ALLY_RESERVE,
@@ -118,20 +121,21 @@ def parse_args(argv=None):
     parser.add_argument('--no-boons', action='store_true', help='play without boon choices')
     parser.add_argument('--seed', type=int, help='fix the map, layouts and spawns; restarts replay them')
     args = parser.parse_args(argv)
-    if not args.single:
-        return None, args.seed
     try:
-        mission = Mission(*args.board, garrison=args.garrison, time_limit=args.time * 60, allies=args.allies,
-                          captains=args.captains, boons=not args.no_boons)
+        mission = Mission(*(args.board or (3, 3)), garrison=args.garrison or ENEMY_COUNT,
+                          time_limit=args.time * 60, allies=args.allies, captains=args.captains,
+                          boons=not args.no_boons)
     except ValueError as e:
         parser.error(str(e))
-    return mission, args.seed
+    if not args.single:
+        return None, args.seed, (args.board, args.garrison)
+    return mission, args.seed, (None, None)
 
 
 def main():
-    mission, seed = parse_args()
+    mission, seed, overrides = parse_args()
     os.environ.setdefault('ESCDELAY', '25')
-    curses.wrapper(loop, mission, seed)
+    curses.wrapper(loop, mission, seed, overrides)
 
 
 if __name__ == '__main__':
