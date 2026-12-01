@@ -85,11 +85,11 @@ each light, and the HUD line `H >` shows which finisher H will do right now.
 
 | | Sword | Spear | Axe | Bow |
 |---|---|---|---|---|
-| Lights | 3 arc slashes, each wider | Thrust, Thrust, Lunge: thin lines with the longest melee reach (anything touching you is also hit); the Lunge carries you forward | Chop, Cleave, Overhead: slow but heavy hits with big knockback that interrupt Veterans | Shot, Shot, Spread: arrows fly across the room and stop at the first enemy |
-| C1: H | Heavy: wide, long arc | Skewer: long, thick thrust | Earthshaker: slam all around you after a long wind-up | Power Shot: a drawn arrow that pierces everything in its path |
+| Lights | 3 arc slashes, each wider | Thrust, Thrust, Lunge: fast, narrow lines with the longest melee reach (anything touching you is also hit); the Lunge carries you forward | Chop, Cleave, Overhead: slow but heavy hits with big knockback that interrupt Veterans | Shot, Shot, Spread: piercing arrows that fly across the room and push enemies back; Spread fires 5 |
+| C1: H | Heavy: wide, long arc | Skewer: long, thick, hard-hitting thrust | Earthshaker: slam all around you after a long wind-up | Power Shot: a wide, drawn bolt that pierces everything in its path |
 | C2: Space H | Rising Gale: burst all around you | Sweep: a 320-degree swing | Cyclone: spin 3 times | Backstep Shot: leap back 6 and fire 5 arrows in a fan |
 | C3: Space Space H | Dash Strike: dash 7 forward, hitting everything along the way | Flurry: 6 rapid thrusts | Axe Throw: a piercing thrown axe | Rapid Fire: 6 quick pairs of arrows |
-| C4: Space x3, H | Whirlwind: spin 4 times | Pole Vault: vault 8 forward and slam on landing | Fissure: a long, wide shockwave down the aim line | Scatter Volley: 9 piercing arrows in a cone |
+| C4: Space x3, H | Whirlwind: spin 4 times | Pole Vault: vault 5 forward and slam a wide area on landing | Fissure: a long, wide shockwave down the aim line | Scatter Volley: 9 piercing arrows in a cone |
 | Musou: M | Thousand Cuts: 5 dash-slashes, each toward wherever you aim at that moment, then a burst around you | Dragon Charge: charge across the room in a wide band, then charge again in your new aim direction | Earthsplitter: 8 fissures in a star around you, twice | Arrow Storm: 4 rings of 16 piercing arrows, each rotated to form a spiral |
 
 The Sword and Axe clear crowds most easily. The Spear rewards lining enemies

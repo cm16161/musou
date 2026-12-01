@@ -140,16 +140,16 @@ FINAL_CUT = AttackSpec('Final Cut', 'circle', 16.0, 180, 90, 16.0, 1.6, 0.0, 0.6
 THOUSAND_CUTS = AttackSpec('THOUSAND CUTS', 'line', 8.0, 0, 35, 6.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.25, 0.05,
                            kind='musou', width=3.0, dash=5.0, repeat=5, interval=0.18, finale=FINAL_CUT)
 
-THRUST = AttackSpec('Thrust', 'line', 10.0, 0, 15, 3.0, 0.35, 0.0, 0.15, 0.6, 0.7, 0.14, 0.0, width=0.9)
-LUNGE = AttackSpec('Lunge', 'line', 13.0, 0, 26, 5.5, 0.55, 0.05, 0.30, 0.9, 0.4, 0.2, 0.03,
-                   width=1.1, dash=3.0)
-SKEWER = AttackSpec('Skewer', 'line', 18.0, 0, 34, 9.0, 0.9, 0.25, 0.5, 1.0, 0.25, 0.3, 0.08,
-                    kind='heavy', width=2.2)
+THRUST = AttackSpec('Thrust', 'line', 10.0, 0, 14, 3.0, 0.4, 0.0, 0.15, 0.7, 0.7, 0.14, 0.0, width=1.3)
+LUNGE = AttackSpec('Lunge', 'line', 13.0, 0, 30, 5.5, 0.55, 0.05, 0.30, 0.9, 0.4, 0.2, 0.03,
+                   width=1.6, dash=3.0)
+SKEWER = AttackSpec('Skewer', 'line', 18.0, 0, 48, 5.0, 0.9, 0.2, 0.45, 1.0, 0.25, 0.3, 0.08,
+                    kind='heavy', width=2.6)
 SPEAR_SWEEP = AttackSpec('Sweep', 'arc', 10.0, 160, 22, 6.0, 0.85, 0.1, 0.45, 1.0, 0.3, 0.25, 0.05, kind='heavy')
 FLURRY = AttackSpec('Flurry', 'line', 11.0, 0, 12, 1.0, 0.5, 0.05, 0.35, 0.4, 0.2, 0.1, 0.02,
                     kind='heavy', width=1.6, repeat=6, interval=0.08)
-POLE_VAULT = AttackSpec('Pole Vault', 'circle', 7.5, 180, 36, 11.0, 1.2, 0.25, 0.55, 1.3, 0.0, 0.3, 0.1,
-                        kind='heavy', dash=8.0)
+POLE_VAULT = AttackSpec('Pole Vault', 'circle', 10.0, 180, 48, 11.0, 1.2, 0.25, 0.55, 1.3, 0.0, 0.3, 0.1,
+                        kind='heavy', dash=5.0)
 DRAGON_CHARGE = AttackSpec('DRAGON CHARGE', 'line', 30.0, 0, 75, 14.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.5, 0.1,
                            kind='musou', width=4.5, dash=26.0, repeat=2, interval=0.45)
 
@@ -167,12 +167,13 @@ EARTHSHAKER = AttackSpec('Earthshaker', 'circle', 10.5, 180, 40, 13.0, 1.2, 0.45
 EARTHSPLITTER = AttackSpec('EARTHSPLITTER', 'line', 26.0, 0, 80, 18.0, 1.6, 0.0, 0.7, 0.0, 0.0, 0.6, 0.15,
                            kind='musou', width=2.5, rays=8, repeat=2, interval=0.4)
 
-SHOT = AttackSpec('Shot', 'arrow', 32.0, 0, 16, 1.5, 0.25, 0.0, 0.2, 0.5, 0.8, 0.0, 0.0, width=0.5, arrows=1)
-SPREAD = AttackSpec('Spread', 'arrow', 26.0, 0, 13, 2.0, 0.3, 0.0, 0.35, 0.4, 0.7, 0.0, 0.0,
-                    width=0.5, arrows=3, spread=14)
-POWER_SHOT = AttackSpec('Power Shot', 'arrow', 45.0, 0, 40, 7.0, 0.9, 0.35, 0.45, 1.0, 0.3, 0.0, 0.06,
-                        kind='heavy', width=0.5, arrows=1, pierce=True)
-BACKSTEP_SHOT = AttackSpec('Backstep Shot', 'arrow', 26.0, 0, 14, 3.0, 0.5, 0.05, 0.35, 0.5, 0.0, 0.0, 0.03,
+SHOT = AttackSpec('Shot', 'arrow', 32.0, 0, 18, 3.5, 0.4, 0.0, 0.2, 0.6, 0.8, 0.0, 0.0, width=0.5, arrows=1,
+                  pierce=True)
+SPREAD = AttackSpec('Spread', 'arrow', 26.0, 0, 16, 4.0, 0.45, 0.0, 0.35, 0.5, 0.7, 0.0, 0.0,
+                    width=0.5, arrows=5, spread=20)
+POWER_SHOT = AttackSpec('Power Shot', 'arrow', 45.0, 0, 50, 7.0, 0.9, 0.3, 0.45, 1.0, 0.3, 0.0, 0.06,
+                        kind='heavy', width=1.8, arrows=1, pierce=True)
+BACKSTEP_SHOT = AttackSpec('Backstep Shot', 'arrow', 26.0, 0, 20, 4.5, 0.5, 0.05, 0.35, 0.5, 0.0, 0.0, 0.03,
                            kind='heavy', width=0.5, arrows=5, spread=25, dash=-6.0)
 RAPID_FIRE = AttackSpec('Rapid Fire', 'arrow', 32.0, 0, 14, 1.5, 0.35, 0.05, 0.35, 0.4, 0.3, 0.0, 0.0,
                         kind='heavy', width=0.5, arrows=2, spread=4, repeat=6, interval=0.08)
@@ -1164,7 +1165,7 @@ class Game:
         for e in self.enemies:
             if not e.alive or e in arrow.struck:
                 continue
-            slack = e.kind.radius - INFANTRY.radius
+            slack = e.kind.radius - INFANTRY.radius + arrow.strike.spec.width - 0.5
             ex, ey = cell_center(e.x, e.y)
             if abs(arrow.x - ex) <= 0.55 + slack and abs(arrow.y - ey) <= ASPECT / 2 + 0.05 + slack:
                 return e

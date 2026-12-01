@@ -772,21 +772,21 @@ class Weapons(unittest.TestCase):
         self.assertAlmostEqual(start - game.player.x, -g.BACKSTEP_SHOT.dash)
         self.assertLess(game.enemies[0].hp, 1000)
 
-    def test_arrow_flies_and_stops_at_first_target(self):
-        game = armed(g.BOW, [(20, 0), (24, 0)])
+    def test_arrow_flies_and_pierces_a_column(self):
+        game = armed(g.BOW, [(20, 0), (24, 0), (24, 4)])
         game.request_attack('light')
         self.assertEqual(len(game.projectiles), 1)
         self.assertEqual(game.enemies[0].hp, 1000, 'arrow should take time to arrive')
-        run(game, 0.6)
+        run(game, 1.0)
         self.assertEqual(game.projectiles, [])
-        self.assertEqual([e.hp for e in game.enemies], [1000 - g.SHOT.damage, 1000])
-        self.assertEqual(game.last_result.hits, 1)
+        self.assertEqual([e.hp for e in game.enemies], [1000 - g.SHOT.damage] * 2 + [1000])
+        self.assertEqual(game.last_result.hits, 2)
 
-    def test_power_shot_pierces(self):
-        game = armed(g.BOW, [(20, 0), (24, 0), (24, 4)])
+    def test_power_shot_is_a_wide_piercing_bolt(self):
+        game = armed(g.BOW, [(20, 0), (24, 0), (24, 2), (24, 6)])
         game.request_attack('heavy')
         run(game, 1.2)
-        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False])
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, True, False])
 
     def test_arrow_storm_hits_all_around(self):
         game = armed(g.BOW, [(8, 0), (-8, 0), (0, 10), (0, -10), (6, 6)])
