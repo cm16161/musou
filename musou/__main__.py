@@ -1,5 +1,6 @@
 """Entry point: python3 -m musou"""
 
+import argparse
 import os
 import sys
 import time
@@ -9,12 +10,12 @@ try:
 except ImportError:
     sys.exit('curses is unavailable. On Windows run: pip install windows-curses')
 
-from .game import FPS, Game
+from .game import ENEMY_COUNT, FPS, MAX_BOARD_SIDE, Game, Mission
 from .input import InputHandler
 from .render import Renderer, field_size
 
 
-def run(scr):
+def run(scr, mission, seed):
     try:
         curses.curs_set(0)
     except curses.error:
@@ -23,7 +24,7 @@ def run(scr):
     scr.keypad(True)
     renderer = Renderer(scr)
     handler = InputHandler()
-    game = Game(*field_size(*scr.getmaxyx()))
+    game = Game(*field_size(*scr.getmaxyx()), seed, mission)
 
     dt = 1.0 / FPS
     next_tick = time.perf_counter()
@@ -41,7 +42,7 @@ def run(scr):
                 if action == 'quit':
                     return
                 if action == 'restart' and game.state != 'playing' and game.end_delay <= 0:
-                    game = Game(*field_size(*scr.getmaxyx()))
+                    game = Game(*field_size(*scr.getmaxyx()), seed, mission)
                     handler = InputHandler()
                 elif action == 'weapon':
                     game.select_weapon(value)
@@ -62,9 +63,35 @@ def run(scr):
             next_tick = time.perf_counter()
 
 
+def board_size(text):
+    try:
+        cols, rows = (int(n) for n in text.lower().split('x'))
+    except ValueError:
+        raise argparse.ArgumentTypeError('use COLSxROWS, e.g. 3x2')
+    return cols, rows
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(prog='python3 -m musou', description='Musou combat prototype')
+    parser.add_argument('--board', type=board_size, default=(3, 3), metavar='COLSxROWS',
+                        help=f'fortress size, up to {MAX_BOARD_SIDE}x{MAX_BOARD_SIDE} (default 3x3)')
+    parser.add_argument('--garrison', type=int, default=ENEMY_COUNT,
+                        help=f'soldiers plus Commander per chamber (default {ENEMY_COUNT})')
+    parser.add_argument('--time', type=float, default=0.0, metavar='MINUTES',
+                        help='mission time limit in minutes; 0 for none (default)')
+    parser.add_argument('--seed', type=int, help='fix the layout and spawns; restarts replay the same board')
+    args = parser.parse_args(argv)
+    try:
+        mission = Mission(*args.board, garrison=args.garrison, time_limit=args.time * 60)
+    except ValueError as e:
+        parser.error(str(e))
+    return mission, args.seed
+
+
 def main():
+    mission, seed = parse_args()
     os.environ.setdefault('ESCDELAY', '25')
-    curses.wrapper(run)
+    curses.wrapper(run, mission, seed)
 
 
 if __name__ == '__main__':

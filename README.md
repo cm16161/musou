@@ -5,9 +5,15 @@ of chambers, each held by a garrison and its Commander.
 
 ## The fortress
 
-The fortress is a 3x3 grid of chambers. You start in the **Camp** in the
-middle; the other 8 chambers are hostile. Claim all 8 at once to win. The run
-ends if you fall.
+The fortress is a grid of chambers, 3x3 by default (see [Run](#run) for other
+sizes). You start in the **Camp** in the middle; every other chamber is
+hostile. Claim them all at once to win. The mission ends if you fall or, on a
+timed mission, when the clock runs out.
+
+Each run deals the perks out afresh, and chambers are named after where they
+lie and what they hold (for example *North-East Tower*, or *Far West Gate* two
+rooms out). On a board with fewer chambers than perks you get a different
+subset each run; on a bigger one every perk appears before any repeats.
 
 The minimap on the HUD shows where you are (`@`), hostile chambers (`C`), your
 chambers (`O`) and a chamber under threat (`!`, blinking).
@@ -17,10 +23,11 @@ chambers (`O`) and a chamber under threat (`!`, blinking).
 1. Walk through a doorway (the `^ v < >` gaps in the walls) to enter the next
    chamber. Red doorways lead to hostile chambers, green ones to yours. Doors
    never lock: you can retreat at any time.
-2. The garrison of 29 soldiers plus a Commander attacks from the far side.
-3. While the Commander lives, reinforcements keep coming: whenever 15 or fewer
+2. The garrison (29 soldiers plus a Commander at the default size) attacks from
+   the far side.
+3. While the Commander lives, reinforcements keep coming: whenever half or fewer
    remain, a wave is announced (blinking `!` at the edge, banner on the bottom
-   border) and arrives 2.5s later to bring the room back to 30. Each arrival
+   border) and arrives 2.5s later to bring the room back to full strength. Each arrival
    restores 20 HP ("second wind").
 4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
    and the chamber is **claimed**: you recover 40 HP and gain its perk.
@@ -48,7 +55,7 @@ hostile chamber whose Commander is alive marches on one of your chambers next
 door. The log names both chambers, the target blinks `!` on the minimap and the
 HUD counts down from 20s.
 
-- **Be there when the countdown ends** and the 18-strong assault force comes in
+- **Be there when the countdown ends** and the assault force (18 strong at the default garrison size) comes in
   through the doorway it is attacking from. Defeat it to hold the chamber.
   Walking out mid-fight loses the chamber.
 - **Be elsewhere** and the chamber falls. Its new garrison has no Commander, so
@@ -61,16 +68,16 @@ The Camp is never attacked.
 ### Perks
 
 Every chamber gives a perk while you hold it, so the order you take them in
-matters:
+matters. The HUD shows the current chamber's perk.
 
 | Chamber | Perk |
 |---|---|
-| North Gate, South Gate | Reinforcement waves in hostile chambers next door are half size |
-| West Barracks, East Barracks | Every allied squad is 2 larger (each Barracks adds 2) |
-| South-West Armory | Veterans in chambers next door lose their armour: light attacks interrupt them |
-| North-West Keep | Commanders in chambers next door take 50% more damage |
-| North-East Tower | Counterattacks are announced 10s earlier |
-| South-East Fort | Your chambers next to the Fort are never attacked |
+| Gate | Reinforcement waves in hostile chambers next door are half size |
+| Barracks | Every allied squad is 2 larger (each Barracks adds 2) |
+| Armory | Veterans in chambers next door lose their armour: light attacks interrupt them |
+| Keep | Commanders in chambers next door take 50% more damage |
+| Tower | Counterattacks are announced 10s earlier |
+| Fort | Your chambers next to the Fort are never attacked |
 
 ## Weapons and combos
 
@@ -126,14 +133,22 @@ Soldiers fight as squads rather than a mob:
 | Enemy | Glyph | Notes |
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
-| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Three in a chamber's starting garrison plus one per chamber you hold; reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
+| Veteran | `v` | About 2x HP, hits for 6, slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Three in a chamber's starting garrison plus one per chamber you hold (scaled down with smaller garrisons); reinforcements are more likely to be Veterans as you progress (10% rising to 35%). |
 | Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter and +25 HP. |
 
 ## Run
 
 ```
 python3 -m musou
+python3 -m musou --board 3x2 --garrison 15 --time 5
 ```
+
+| Option | Default | Effect |
+|---|---|---|
+| `--board COLSxROWS` | `3x3` | Fortress size, from 1x2 up to 5x5. The Camp sits in the middle (rounded down and right). |
+| `--garrison N` | `30` | Soldiers plus Commander per chamber (at least 6). The reinforcement threshold, starting Veterans and counterattack size scale with it. |
+| `--time MINUTES` | none | Mission time limit. The HUD counts down (yellow under 1 minute, flashing red under 30s) and the mission fails at zero. Without a limit the HUD shows elapsed time. |
+| `--seed N` | random | Fixes the layout and spawns; restarting replays the same board. |
 
 Python 3.8+ with the standard library only. On Windows, first run `pip install windows-curses`.
 The terminal needs at least 67x14; 100x28 or larger is best.

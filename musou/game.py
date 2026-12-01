@@ -57,17 +57,15 @@ KNOCKBACK_DECAY = 7.0
 CORPSE_TIME = 1.6
 END_SCREEN_DELAY = 1.2
 
-ROOM_NAMES = {
-    (0, 0): 'North-West Keep', (1, 0): 'North Gate', (2, 0): 'North-East Tower',
-    (0, 1): 'West Barracks', (1, 1): 'Camp', (2, 1): 'East Barracks',
-    (0, 2): 'South-West Armory', (1, 2): 'South Gate', (2, 2): 'South-East Fort',
-}
-HOME_ROOM = (1, 1)
-ROOM_PERKS = {
-    (0, 0): 'keep', (1, 0): 'gate', (2, 0): 'tower',
-    (0, 1): 'barracks', (1, 1): 'camp', (2, 1): 'barracks',
-    (0, 2): 'armory', (1, 2): 'gate', (2, 2): 'fort',
-}
+PERK_POOL = ('gate', 'barracks', 'armory', 'keep', 'tower', 'fort')
+PERK_NOUNS = {'gate': 'Gate', 'barracks': 'Barracks', 'armory': 'Armory', 'keep': 'Keep', 'tower': 'Tower',
+              'fort': 'Fort'}
+CLASSIC_LAYOUT = (
+    ((0, 0), 'keep'), ((1, 0), 'gate'), ((2, 0), 'tower'),
+    ((0, 1), 'barracks'), ((2, 1), 'barracks'),
+    ((0, 2), 'armory'), ((1, 2), 'gate'), ((2, 2), 'fort'),
+)
+MAX_BOARD_SIDE = 5
 PERK_TEXT = {
     'camp': 'HQ: sends allies next door',
     'gate': 'halves waves next door',
@@ -369,6 +367,43 @@ class Room:
     defending: bool = False   # an assault arrived while the player was here
 
 
+@dataclass(frozen=True)
+class Mission:
+    cols: int = 3
+    rows: int = 3
+    garrison: int = ENEMY_COUNT   # soldiers plus Commander in each chamber
+    time_limit: float = 0.0       # seconds; 0 leaves the mission untimed
+    layout: tuple = None          # ((pos, perk), ...) for every chamber; None draws a new one each run
+
+    def __post_init__(self):
+        if not (1 <= self.cols <= MAX_BOARD_SIDE and 1 <= self.rows <= MAX_BOARD_SIDE) or self.cols * self.rows < 2:
+            raise ValueError(f'board must be between 1x2 and {MAX_BOARD_SIDE}x{MAX_BOARD_SIDE}')
+        if self.garrison < len(SQUAD_ROLES) + 1:
+            raise ValueError(f'garrison needs at least {len(SQUAD_ROLES) + 1} (one per squad plus the Commander)')
+
+    @property
+    def home(self):
+        return self.cols // 2, self.rows // 2
+
+    @property
+    def scale(self):
+        """Garrison size relative to the original 30, used to size waves, Veterans and assaults."""
+        return self.garrison / ENEMY_COUNT
+
+
+CLASSIC = Mission(layout=CLASSIC_LAYOUT)
+
+
+def room_name(pos, home, perk):
+    if pos == home:
+        return 'Camp'
+    dx, dy = pos[0] - home[0], pos[1] - home[1]
+    where = '-'.join(filter(None, ('North' if dy < 0 else 'South' if dy > 0 else '',
+                                   'West' if dx < 0 else 'East' if dx > 0 else '')))
+    far = 'Far ' if max(abs(dx), abs(dy)) > 1 else ''
+    return f'{far}{where} {PERK_NOUNS[perk]}'
+
+
 @dataclass(eq=False)
 class Squad:
     role: str        # line | flank | guard | ring
@@ -454,13 +489,14 @@ class Stats:
 
 
 class Game:
-    def __init__(self, width, height, seed=None):
+    def __init__(self, width, height, seed=None, mission=None):
         self.rng = random.Random(seed)
+        self.mission = mission or Mission()
+        self.home = self.mission.home
         self.width, self.height = width, height
         self.player = Player(width / 2, height * ASPECT / 2)
-        self.rooms = {pos: Room(*pos, name, ROOM_PERKS[pos], claimed=pos == HOME_ROOM)
-                      for pos, name in ROOM_NAMES.items()}
-        self.room = self.rooms[HOME_ROOM]
+        self.rooms = self._build_rooms()
+        self.room = self.rooms[self.home]
         self.room_wave = 0
         self.enemies = []
         self.allies = []
@@ -489,7 +525,35 @@ class Game:
         self.reinforce_timer = 0.0
         self.reinforce_points = []
         self.add_log(f'Camp secured. Claim all {len(self.rooms) - 1} chambers!', 'info')
+        if self.mission.time_limit:
+            minutes, seconds = divmod(int(self.mission.time_limit), 60)
+            self.add_log(f'You have {minutes}:{seconds:02d}', 'hurt')
         self.add_log('Walk through a doorway to attack', 'dim')
+
+    def _build_rooms(self):
+        m = self.mission
+        chambers = [(gx, gy) for gy in range(m.rows) for gx in range(m.cols) if (gx, gy) != self.home]
+        if m.layout is not None:
+            perks = dict(m.layout)
+        else:
+            # Deal the pool out in shuffled rounds: small boards get a different subset each run,
+            # and big boards only repeat a perk once every perk is on the board.
+            drawn = []
+            while len(drawn) < len(chambers):
+                drawn.extend(self.rng.sample(PERK_POOL, len(PERK_POOL)))
+            perks = dict(zip(chambers, drawn))
+        perks[self.home] = 'camp'
+        names = {pos: room_name(pos, self.home, perk) for pos, perk in perks.items()}
+        seen = {}
+        for pos in sorted(names, key=lambda p: (p[1], p[0])):
+            n = seen[names[pos]] = seen.get(names[pos], 0) + 1
+            if n > 1:
+                names[pos] += f' {n}'
+        return {pos: Room(*pos, names[pos], perks[pos], claimed=pos == self.home) for pos in perks}
+
+    @property
+    def time_left(self):
+        return max(0.0, self.mission.time_limit - self.time) if self.mission.time_limit else None
 
     @property
     def max_x(self):
@@ -661,8 +725,9 @@ class Game:
             away, spread = rng.uniform(0, 2 * math.pi), 2 * math.pi
         else:
             away, spread = math.atan2(cy - p.y, cx - p.x), math.pi
-        soldiers = ENEMY_COUNT - 1
-        veterans = set(rng.sample(range(soldiers), min(soldiers, INITIAL_VETERANS + self.held)))
+        soldiers = self.mission.garrison - 1
+        veteran_count = round((INITIAL_VETERANS + self.held) * self.mission.scale)
+        veterans = set(rng.sample(range(soldiers), min(soldiers, veteran_count)))
         enemies = []
         groups = len(SQUAD_ROLES)
         for g, (role, side) in enumerate(SQUAD_ROLES):
@@ -711,7 +776,7 @@ class Game:
         alive = len(self.alive_enemies())
         boss = self.commander()
         if not self.reinforce_points:
-            if boss and alive <= REINFORCE_THRESHOLD:
+            if boss and alive <= round(REINFORCE_THRESHOLD * self.mission.scale):
                 groups = math.ceil(self._wave_size(alive) / REINFORCE_GROUP)
                 self.reinforce_points = [self._edge_point() for _ in range(groups)]
                 self.reinforce_timer = REINFORCE_WARNING
@@ -738,7 +803,7 @@ class Game:
         self.reinforce_points = []
 
     def _wave_size(self, alive):
-        missing = ENEMY_COUNT - alive
+        missing = self.mission.garrison - alive
         return math.ceil(missing / 2) if self._near(self.room, 'gate') else missing
 
     def _raise_squad(self, x, y, count, level, role, side=1, spread=3.0):
@@ -820,7 +885,7 @@ class Game:
     def _declare_assault(self):
         candidates = []
         for target in self.rooms.values():
-            if not target.claimed or (target.gx, target.gy) == HOME_ROOM or self._near(target, 'fort'):
+            if not target.claimed or (target.gx, target.gy) == self.home or self._near(target, 'fort'):
                 continue
             for source in self.neighbours(target):
                 if not source.claimed and source is not self.room and self.has_commander(source):
@@ -838,8 +903,9 @@ class Game:
         target = a.target
         target.claimed = False
         x, y = self.door_point(self._side_towards(target, a.source), inset=3.0)
-        level, third = self._level(), ASSAULT_SIZE // 3
-        force = (self._raise_squad(x, y, ASSAULT_SIZE - 2 * third, level, 'line', spread=5.0)
+        size = max(3, round(ASSAULT_SIZE * self.mission.scale))
+        level, third = self._level(), size // 3
+        force = (self._raise_squad(x, y, size - 2 * third, level, 'line', spread=5.0)
                  + self._raise_squad(x, y, third, level, 'flank', -1, spread=5.0)
                  + self._raise_squad(x, y, third, level, 'flank', 1, spread=5.0))
         if target is self.room:
@@ -1122,6 +1188,10 @@ class Game:
             self._update_knockback_only(dt)
             return
         self.time += dt
+        if self.mission.time_limit and self.time >= self.mission.time_limit:
+            self.state = 'timeout'
+            self.add_log("Time's up!", 'hurt')
+            return
         self._update_player(dt)
         self._update_projectiles(dt)
         if self.hitstop > 0:

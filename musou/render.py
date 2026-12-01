@@ -3,7 +3,7 @@
 import curses
 import math
 
-from .game import ASPECT, HOME_ROOM, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
+from .game import ASPECT, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
 
 HUD_WIDTH = 34
 MIN_FIELD_W, MAX_FIELD_W = 30, 72
@@ -315,6 +315,7 @@ class Renderer:
         line = lambda text, style='info', extra=0: self.put(y, x, text, style, extra)
 
         line('MUSOU COMBAT PROTOTYPE', 'title')
+        self._clock(game, x + HUD_WIDTH - 11, y)
         y += 1
         hp_style = 'hp_ok' if p.hp > 50 else 'hp_mid' if p.hp > 25 else 'hp_low'
         line('HP    ')
@@ -401,8 +402,7 @@ class Renderer:
 
         line('-- Map ' + '-' * (HUD_WIDTH - 8), 'dim')
         y += 1
-        self._minimap(game, x, y)
-        y += 3
+        y += self._minimap(game, x, y)
 
         line('-- Combat log ' + '-' * (HUD_WIDTH - 15), 'dim')
         y += 1
@@ -419,7 +419,22 @@ class Renderer:
             line(text)
             y += 1
 
+    def _clock(self, game, x, y):
+        left = game.time_left
+        if left is None:
+            minutes, seconds = divmod(int(game.time), 60)
+            self.put(y, x, f'{minutes:>5}:{seconds:02d}', 'dim')
+            return
+        minutes, seconds = divmod(int(math.ceil(left)), 60)
+        style, extra = 'info', 0
+        if left <= 30:
+            style, extra = 'hurt', curses.A_BOLD | (curses.A_REVERSE if self.frame % 10 < 5 else 0)
+        elif left <= 60:
+            style = 'hp_mid'
+        self.put(y, x, f'T-{minutes:>3}:{seconds:02d}', style, extra)
+
     def _minimap(self, game, x, y):
+        """Draws the board and returns how many rows it used."""
         assault = game.assault
         if assault:
             status, status_style = f'ATTACK IN {assault.timer:.0f}s', 'hurt'
@@ -427,32 +442,44 @@ class Renderer:
             status, status_style = f'Held {game.held}/{game.chambers_total}', 'kill'
         legend = [('@ you  + camp  O yours', 'dim'), ('C hostile  ! attacked', 'dim'), (status, status_style)]
         blink = self.frame % 10 < 5
-        for gy in range(3):
-            for gx in range(3):
+        m = game.mission
+        cell = 3 if m.cols <= 3 else 2
+        for gy in range(max(m.rows, len(legend))):
+            if gy < len(legend):
+                self.put(y + gy, x + m.cols * cell + 2, *legend[gy])
+            if gy >= m.rows:
+                continue
+            for gx in range(m.cols):
                 room = game.rooms[(gx, gy)]
                 if assault and room is assault.target and (blink or room is not game.room):
                     glyph, style, extra = '!', 'hurt', curses.A_REVERSE | curses.A_BOLD
                 elif room is game.room:
                     glyph, style, extra = '@', 'player', curses.A_REVERSE
-                elif (gx, gy) == HOME_ROOM:
+                elif (gx, gy) == game.home:
                     glyph, style, extra = '+', 'kill', 0
                 elif room.claimed:
                     glyph, style, extra = 'O', 'kill', curses.A_BOLD
                 else:
                     glyph, style, extra = 'C', 'hurt', curses.A_BOLD
-                self.put(y + gy, x + gx * 3, '[', 'dim')
-                self.put(y + gy, x + gx * 3 + 1, glyph, style, extra)
-                self.put(y + gy, x + gx * 3 + 2, ']', 'dim')
-            self.put(y + gy, x + 11, *legend[gy])
+                if cell == 3:
+                    self.put(y + gy, x + gx * 3, '[', 'dim')
+                    self.put(y + gy, x + gx * 3 + 2, ']', 'dim')
+                self.put(y + gy, x + gx * cell + 1, glyph, style, extra)
+        return max(m.rows, len(legend))
 
     def _overlay(self, game):
         s = game.stats
         minutes, seconds = divmod(int(game.time), 60)
         won = game.state == 'victory'
+        title = {'victory': '*** ALL CHAMBERS CLAIMED ***', 'timeout': "*** TIME'S UP ***"}.get(game.state,
+                                                                                            '*** DEFEATED ***')
+        limit = game.mission.time_limit
+        limit_text = f' / {int(limit) // 60}:{int(limit) % 60:02d}' if limit else ''
         lines = [
-            '*** ALL CHAMBERS CLAIMED ***' if won else '*** DEFEATED ***',
+            title,
             '',
-            f'Time            {minutes}:{seconds:02d}',
+            f'Board           {game.mission.cols}x{game.mission.rows}',
+            f'Time            {minutes}:{seconds:02d}{limit_text}',
             f'Chambers held   {game.held:>3}/{game.chambers_total}',
             f'Chambers lost   {s.rooms_lost:>6}',
             f'Assaults held   {s.assaults_repelled:>6}',

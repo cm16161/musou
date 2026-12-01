@@ -17,7 +17,7 @@ def run(game, seconds):
 
 def battle(seed=1, room=(1, 0), allies=False):
     """A game where the player has just entered a hostile chamber, standing in its centre."""
-    game = Game(60, 24, seed=seed)
+    game = Game(60, 24, mission=g.CLASSIC, seed=seed)
     game.enter_room(room)
     if not allies:
         game.support_timer = math.inf
@@ -26,7 +26,7 @@ def battle(seed=1, room=(1, 0), allies=False):
 
 def arena(positions, seed=1):
     """A game with enemies only at the given offsets (visual units) from the player."""
-    game = Game(60, 24, seed=seed)
+    game = Game(60, 24, mission=g.CLASSIC, seed=seed)
     p = game.player
     game.enemies = [Enemy(p.x + dx, p.y + dy, game.rng) for dx, dy in positions]
     for e in game.enemies:
@@ -58,7 +58,7 @@ class SpawnAndPursuit(unittest.TestCase):
         self.assertEqual({sq.side for sq in squads if sq.role == 'flank'}, {-1, 1})
 
     def test_soldiers_form_up_instead_of_swarming(self):
-        game = Game(60, 24, seed=5)
+        game = Game(60, 24, mission=g.CLASSIC, seed=5)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         game.player.invulnerable = 1e9
@@ -75,7 +75,7 @@ class SpawnAndPursuit(unittest.TestCase):
         self.assertGreater(near_slot, len(holding) * 0.6, 'soldiers are not holding formation')
 
     def test_flanks_spread_around_the_player(self):
-        game = Game(60, 24, seed=5)
+        game = Game(60, 24, mission=g.CLASSIC, seed=5)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         game.player.x = game.width / 2
@@ -96,7 +96,7 @@ class SpawnAndPursuit(unittest.TestCase):
             self.assertLessEqual(engaged, g.MAX_ENGAGED)
 
     def test_engaged_soldier_returns_to_formation_after_striking(self):
-        game = Game(60, 24, seed=5)
+        game = Game(60, 24, mission=g.CLASSIC, seed=5)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         game.player.invulnerable = 1e9
@@ -111,7 +111,7 @@ class SpawnAndPursuit(unittest.TestCase):
         self.assertFalse(striker.engaged)
 
     def test_commander_holds_back_until_provoked(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         game.player.invulnerable = 1e9
@@ -125,7 +125,7 @@ class SpawnAndPursuit(unittest.TestCase):
         self.assertTrue(boss.engaged)
 
     def test_broken_squad_falls_back_to_the_commander(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         line = next(e.squad for e in game.enemies if e.squad and e.squad.role == 'line')
@@ -139,7 +139,7 @@ class SpawnAndPursuit(unittest.TestCase):
             self.assertAlmostEqual(math.hypot(e.slot[0] - boss.x, e.slot[1] - boss.y), g.GUARD_RANGE, delta=1.5)
 
     def test_guards_surround_the_player_once_the_commander_falls(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.enter_room((1, 0), via='N')
         game.support_timer = math.inf
         guards = next(e.squad for e in game.enemies if e.squad and e.squad.role == 'guard')
@@ -281,7 +281,7 @@ class EnemyDamage(unittest.TestCase):
         self.assertEqual(game.player.hp, 0)
 
     def test_survives_long_enough_to_experiment(self):
-        game = Game(60, 24, seed=2)
+        game = Game(60, 24, mission=g.CLASSIC, seed=2)
         game.enter_room((1, 0), via='N')
         run(game, 15)
         self.assertGreater(game.player.hp, 0)
@@ -470,7 +470,7 @@ def kill_all(game):
 
 class Rooms(unittest.TestCase):
     def test_starts_in_empty_claimed_camp(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         self.assertEqual(game.room.name, 'Camp')
         self.assertTrue(game.room.claimed)
         self.assertEqual(game.enemies, [])
@@ -480,7 +480,7 @@ class Rooms(unittest.TestCase):
         self.assertEqual(game.enemies, [])
 
     def test_walking_through_a_doorway_enters_the_next_room(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         walk(game, (1, 0))
         self.assertEqual(game.room.name, 'East Barracks')
         self.assertLess(game.player.x, 3)
@@ -488,7 +488,7 @@ class Rooms(unittest.TestCase):
         self.assertTrue(lo <= int(game.player.y / ASPECT) <= hi)
 
     def test_garrison_spawns_away_from_the_entrance(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         walk(game, (0, -1))
         self.assertEqual(game.room.name, 'North Gate')
         p = game.player
@@ -497,14 +497,14 @@ class Rooms(unittest.TestCase):
         self.assertLess(game.commander().y, p.y - 10)
 
     def test_walls_outside_doorways_block(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.y = 2.0
         walk(game, (1, 0))
         self.assertEqual(game.room.name, 'Camp')
         self.assertAlmostEqual(game.player.x, game.max_x)
 
     def test_can_retreat_from_a_hostile_room(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
         walk(game, (1, 0))
         walk(game, (-1, 0), seconds=1.0)
@@ -532,7 +532,7 @@ class Rooms(unittest.TestCase):
         self.assertEqual(game.player.hp, 40 + g.ROOM_CLAIM_HEAL)
 
     def test_claimed_room_stays_empty_and_can_be_left(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
         walk(game, (1, 0))
         kill_all(game)
@@ -551,7 +551,7 @@ class Rooms(unittest.TestCase):
         self.assertEqual(sum(e.kind is g.VETERAN for e in game.enemies), g.INITIAL_VETERANS + 1)
 
     def test_claiming_every_chamber_wins(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         for pos, room in game.rooms.items():
             if not room.claimed:
                 game.enter_room(pos)
@@ -574,7 +574,7 @@ def declare_assault(game):
 
 class Territory(unittest.TestCase):
     def test_garrison_persists_and_recovers_while_you_are_away(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
         walk(game, (1, 0))
         boss = game.commander()
@@ -615,7 +615,7 @@ class Territory(unittest.TestCase):
         self.assertEqual(game.allies, [])
 
     def test_barracks_enlarge_squads(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1))
         game.enter_room((2, 0))
         game.player.invulnerable = 1e9
@@ -629,12 +629,12 @@ class Territory(unittest.TestCase):
         self.assertGreater(game.stats.allies_lost, 0)
 
     def test_no_assaults_until_a_chamber_is_held(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         run(game, g.ASSAULT_FIRST + 5)
         self.assertIsNone(game.assault)
 
     def test_undefended_chamber_falls(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1))
         assault = declare_assault(game)
         self.assertIs(assault.target, game.rooms[(2, 1)])
@@ -652,7 +652,7 @@ class Territory(unittest.TestCase):
         self.assertIsNone(game.commander())
 
     def test_defending_in_person_holds_the_chamber(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
         claim(game, (2, 1))
         game.enter_room((2, 1))
@@ -669,7 +669,7 @@ class Territory(unittest.TestCase):
         self.assertEqual(game.stats.rooms_lost, 0)
 
     def test_walking_out_of_a_defence_loses_the_chamber(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         game.player.invulnerable = 1e9
         claim(game, (2, 1))
         game.enter_room((2, 1))
@@ -681,7 +681,7 @@ class Territory(unittest.TestCase):
         self.assertTrue(game.rooms[(2, 1)].garrison)
 
     def test_killing_the_marching_commander_calls_off_the_assault(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1))
         assault = declare_assault(game)
         game.enter_room((assault.source.gx, assault.source.gy))
@@ -692,14 +692,14 @@ class Territory(unittest.TestCase):
         self.assertTrue(game.rooms[(2, 1)].claimed)
 
     def test_camp_is_never_attacked(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1))
         for _ in range(20):
             game.assault = None
             self.assertIsNot(declare_assault(game).target, game.room)
 
     def test_fort_shields_its_neighbours(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 1), (2, 2))
         for _ in range(20):
             game.assault = None
@@ -707,12 +707,12 @@ class Territory(unittest.TestCase):
             self.assertIs(assault.target, game.rooms[(2, 2)])
 
     def test_tower_gives_earlier_warning(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (2, 0), (2, 1))
         self.assertEqual(declare_assault(game).timer, g.ASSAULT_WARNING + g.TOWER_WARNING_BONUS)
 
     def test_gate_halves_reinforcement_waves(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (1, 0))
         game.enter_room((0, 0))
         game.support_timer = math.inf
@@ -725,7 +725,7 @@ class Territory(unittest.TestCase):
 
     def test_armory_strips_veteran_armour_next_door(self):
         for armory in (False, True):
-            game = Game(60, 24, seed=1)
+            game = Game(60, 24, mission=g.CLASSIC, seed=1)
             if armory:
                 claim(game, (0, 2))
             game.enter_room((0, 1))
@@ -737,7 +737,7 @@ class Territory(unittest.TestCase):
 
     def test_keep_weakens_commanders_next_door(self):
         def damage(keep):
-            game = Game(60, 24, seed=1)
+            game = Game(60, 24, mission=g.CLASSIC, seed=1)
             if keep:
                 claim(game, (0, 0))
             game.enter_room((1, 0))
@@ -748,7 +748,7 @@ class Territory(unittest.TestCase):
         self.assertEqual(damage(True), round(damage(False) * g.KEEP_COMMANDER_DAMAGE))
 
     def test_update_is_fast_with_allies(self):
-        game = Game(60, 24, seed=1)
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
         claim(game, (0, 0), (2, 0), (0, 1), (2, 1))
         game.enter_room((1, 0))
         game.player.invulnerable = 1e9
@@ -765,6 +765,102 @@ def armed(weapon, positions):
     for e in game.enemies:
         e.hp = e.max_hp = 1000
     return game
+
+
+def perk_map(game):
+    return {pos: r.perk for pos, r in game.rooms.items()}
+
+
+class Missions(unittest.TestCase):
+    def test_classic_layout_keeps_the_original_board(self):
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
+        self.assertEqual(game.rooms[(0, 0)].name, 'North-West Keep')
+        self.assertEqual(game.rooms[(2, 2)].name, 'South-East Fort')
+        self.assertEqual(game.rooms[(1, 1)].perk, 'camp')
+
+    def test_layout_is_redrawn_each_run(self):
+        layouts = {tuple(sorted(perk_map(Game(60, 24, seed=s)).items())) for s in range(10)}
+        self.assertGreater(len(layouts), 5)
+
+    def test_same_seed_gives_same_layout(self):
+        self.assertEqual(perk_map(Game(60, 24, seed=7)), perk_map(Game(60, 24, seed=7)))
+
+    def test_small_board_draws_a_varying_set_of_distinct_perks(self):
+        sets = set()
+        for s in range(20):
+            game = Game(60, 24, seed=s, mission=g.Mission(2, 2))
+            perks = [r.perk for r in game.rooms.values() if r.perk != 'camp']
+            self.assertEqual(len(perks), 3)
+            self.assertEqual(len(set(perks)), 3)
+            sets.add(frozenset(perks))
+        self.assertGreater(len(sets), 3)
+
+    def test_big_board_uses_every_perk_before_repeating(self):
+        game = Game(60, 24, seed=3, mission=g.Mission(3, 3))
+        perks = [r.perk for r in game.rooms.values() if r.perk != 'camp']
+        self.assertEqual(set(perks), set(g.PERK_POOL))
+
+    def test_board_size_sets_rooms_and_doors(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(5, 1))
+        self.assertEqual(game.chambers_total, 4)
+        self.assertEqual(game.home, (2, 0))
+        self.assertEqual(sorted(game.doors()), ['E', 'W'])
+        names = [r.name for r in game.rooms.values()]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_room_names_are_unique_on_the_largest_board(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(5, 5))
+        names = [r.name for r in game.rooms.values()]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_invalid_missions_are_rejected(self):
+        for kwargs in ({'cols': 1, 'rows': 1}, {'cols': 6, 'rows': 1}, {'garrison': 5}):
+            with self.assertRaises(ValueError):
+                g.Mission(**kwargs)
+
+    def test_garrison_size_sets_chamber_strength(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(3, 3, garrison=15, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((1, 0))
+        alive = game.alive_enemies()
+        self.assertEqual(len(alive), 15)
+        self.assertEqual(sum(e.kind is g.COMMANDER for e in alive), 1)
+        self.assertEqual(sum(e.kind is g.VETERAN for e in alive), 2)
+
+    def test_small_garrison_refills_to_its_own_size(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(3, 3, garrison=15, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((1, 0))
+        game.support_timer = math.inf
+        game.player.invulnerable = 1e9
+        soldiers = [e for e in game.alive_enemies() if e.kind is not g.COMMANDER]
+        for e in soldiers[:8]:
+            e.alive = False
+        run(game, g.REINFORCE_WARNING + 0.5)
+        self.assertEqual(len(game.alive_enemies()), 15)
+
+    def test_assaults_scale_with_garrison(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(3, 3, garrison=15, layout=g.CLASSIC_LAYOUT))
+        claim(game, (2, 1))
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        self.assertEqual(len(game.rooms[(2, 1)].garrison), 9)
+
+    def test_untimed_mission_has_no_deadline(self):
+        game = Game(60, 24, seed=1, mission=g.CLASSIC)
+        self.assertIsNone(game.time_left)
+        run(game, 5)
+        self.assertEqual(game.state, 'playing')
+
+    def test_mission_fails_when_time_runs_out(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(time_limit=3.0))
+        run(game, 2)
+        self.assertEqual(game.state, 'playing')
+        self.assertAlmostEqual(game.time_left, 1.0, delta=DT * 2)
+        run(game, 1.5)
+        self.assertEqual(game.state, 'timeout')
+        self.assertEqual(game.time_left, 0.0)
+        frozen = game.time
+        run(game, 1)
+        self.assertEqual(game.time, frozen)
 
 
 class Weapons(unittest.TestCase):
