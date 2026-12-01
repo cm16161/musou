@@ -21,7 +21,7 @@ AIM_GLYPHS = {
     (1, -1): '/', (-1, 1): '/', (1, 1): '\\', (-1, -1): '\\',
 }
 
-STATUS_SHORT = {'burn': 'Brn', 'chill': 'Chl', 'shock': 'Shk'}
+STATUS_SHORT = {'burn': 'Brn', 'chill': 'Chl', 'shock': 'Shk', 'poison': 'Psn', 'nature': 'Nat'}
 
 KIND_STYLES = {'light': 'light', 'heavy': 'heavy', 'musou': 'musou', 'enemy': 'hurt'}
 
@@ -294,6 +294,10 @@ class Renderer:
                     style = 'aim'
                 elif e.burn > 0 and self.frame % 6 < 3:
                     style = 'light'
+                elif e.poison and self.frame % 8 < 4:
+                    style = 'kill'
+                if e.rooted > 0:
+                    extra |= curses.A_UNDERLINE
             self.cell(game, e.x, e.y, glyph, style, extra)
 
         if boss:
@@ -567,6 +571,7 @@ class Renderer:
             f'Damage taken    {s.damage_taken:>6}',
             f'Musou attacks   {s.musou_used:>6}',
             f'Backstabs       {s.backstabs:>6}',
+            f'Critical hits   {s.crits:>6}',
             f'Shatters        {s.shatters:>6}',
             f'Status kills    {s.status_kills:>6}',
             '',

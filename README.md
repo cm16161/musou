@@ -199,14 +199,21 @@ an assault, and not the final claim). The game and the mission timer pause
 while you choose; press 1-3. `--no-boons` turns this off.
 
 **Status boons** give one kind of attack a status. There are three slots,
-**Lights**, **Finishers** (C1-C4) and **Musou**, and a slot holds one status:
-taking another for a filled slot replaces it (the offer says so).
+**Lights**, **Finishers** and **Musou**, and a slot holds one status: taking
+another for a filled slot replaces it (the offer says so).
+
+The Finishers slot is expensive but powerful: only the **C3 and C4**
+finishers apply it (C1 and C2 never do), and they apply a **double dose**:
+twice the Burn duration, 2 Chill stacks, twice the Shock arcs, 2 Poison stacks
+or twice the root time. Every hit of a multi-hit finisher gets the full dose.
 
 | Status | Effect |
 |---|---|
 | Burn | 3 damage every 0.5s for 4s. When a burning enemy dies, everyone within 4 catches fire |
 | Chill | Each hit adds a stack (up to 3) for 3s; each stack slows movement, wind-ups and cooldowns by 20%. At 3 stacks the enemy freezes for 1.5s (a Commander is only slowed). A finisher or Musou hit on a chilled enemy **shatters** it: +50% of that hit's damage per stack, consuming the Chill |
 | Shock | Arcs jump from the enemy hit to the 2 nearest enemies within 6, for 12 damage each and a brief stagger. Each enemy sends out at most one set of arcs per attack, so tight formations conduct best |
+| Poison | Each hit adds a stack (up to 5); every 0.5s it deals 1 damage per stack. It lasts 5s, refreshed by each new stack. It does not spread, so it is best against Commanders and Veterans |
+| Nature | Roots the enemy for 1.5s: it cannot move (it still swings if you are in reach) and your hits deal it 25% more damage. Roots break up formations |
 
 **Upgrades** are offered once you apply their status:
 
@@ -217,6 +224,14 @@ taking another for a filled slot replaces it (the offer says so).
 | Conductor | Shock | Arcs reach 4 enemies within 8 |
 | Thunderfrost (duo) | Chill + Shock | Shattering an enemy sends out shock arcs |
 | Overload (duo) | Burn + Shock | An arc that hits a burning enemy puts out the fire in a 20-damage explosion around it |
+| Virulence | Poison | Poison stacks up to 10 |
+| Deep Roots | Nature | Roots last 2.5s and rooted enemies take 50% more damage |
+| Blight (duo) | Poison + Nature | Poison ticks twice as fast on rooted enemies |
+| Plague (duo) | Burn + Poison | A burning enemy that dies passes its poison on with the fire |
+| Keen Eye | nothing | +10% critical hit chance |
+
+**Critical hits.** Every direct hit you land (not status damage) has a 5%
+chance to deal double damage, shown by a `CRIT!` popup. Keen Eye raises it.
 
 When a duo is available it is always one of the three offered. The HUD's
 `Boon` line shows each slot's status (`L:Brn F:Chl M:---`) and the number of
@@ -317,6 +332,8 @@ makes movement feel smoother.
 | `E` / `V` yellow | Winding up an attack, so knock it away or step back |
 | enemy flickering yellow | Burning |
 | enemy cyan | Chilled (inverted cyan: frozen) |
+| enemy flickering green | Poisoned |
+| enemy underlined | Rooted |
 | `~` yellow | Shock arc |
 | `%` | Infantry tumbling from knockback |
 | `e` magenta | Infantry recovering from stagger |

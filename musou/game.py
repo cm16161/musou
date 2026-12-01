@@ -127,6 +127,19 @@ WARLORD_HP = 3
 ENEMY_TURN_RATE = 4.0    # radians per second; slow enough that a dash past a soldier leaves its back open
 BACKSTAB_COS = 0.5       # a hit lands from behind within 60 degrees of the target's back
 BACKSTAB_DAMAGE = 2.0
+POISON_TICK = 0.5
+POISON_TICK_DAMAGE = 1   # per stack
+POISON_TIME = 5.0        # refreshed by every new stack
+POISON_MAX = 5
+VIRULENCE_MAX = 10
+ROOT_TIME = 1.5
+ROOT_BONUS = 1.25        # damage your hits deal to a rooted enemy
+DEEP_ROOTS_TIME = 2.5
+DEEP_ROOTS_BONUS = 1.5
+CRIT_CHANCE = 0.05
+CRIT_DAMAGE = 2.0
+KEEN_EYE_CHANCE = 0.10
+FINISHER_POTENCY = 2     # Finishers-slot statuses only come from C3 and C4, at this many times the dose
 DOOR_HALF_WIDTH = 2    # doorway spans 2*N+1 cells in the top and bottom walls
 DOOR_HALF_HEIGHT = 1   # and 2*N+1 rows in the side walls
 DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
@@ -277,6 +290,7 @@ MAGIC = Weapon('Magic', (FIREBOLT, FIREBOLT, FIREBALL), (METEOR, FROST_NOVA, CHA
 WEAPONS = (SWORD, SPEAR, AXE, BOW, DAGGERS, MAGIC)
 BACKSTABBERS = {spec for top in DAGGERS.lights + DAGGERS.finishers + (DAGGERS.musou,)
                 for spec in (top, top.finale) if spec}
+STRONG_FINISHERS = {spec for w in WEAPONS for top in w.finishers[2:] for spec in (top, top.finale) if spec}
 
 
 @dataclass(frozen=True)
@@ -289,20 +303,29 @@ class Boon:
     requires: tuple = ()    # statuses you must already apply for it to be offered
 
 
-STATUSES = ('burn', 'chill', 'shock')
-STATUS_NAMES = {'burn': 'Burn', 'chill': 'Chill', 'shock': 'Shock'}
+STATUSES = ('burn', 'chill', 'shock', 'poison', 'nature')
+STATUS_NAMES = {'burn': 'Burn', 'chill': 'Chill', 'shock': 'Shock', 'poison': 'Poison', 'nature': 'Nature'}
 SLOT_NAMES = {'light': 'Lights', 'finisher': 'Finishers', 'musou': 'Musou'}
+SLOT_TEXT = {'light': 'Lights', 'finisher': 'C3 and C4 finishers (double dose)', 'musou': 'Musou'}
 STATUS_TEXT = {'burn': 'burn (damage over time, spreads on death)',
                'chill': 'chill (slows; 3 stacks freeze; finishers shatter)',
-               'shock': 'shock (arcs to 2 nearby foes)'}
+               'shock': 'shock (arcs to 2 nearby foes)',
+               'poison': 'poison (stacking damage over time, up to 5)',
+               'nature': 'root (holds foes in place; +25% damage to them)'}
 BOONS = tuple(Boon(f'{status}-{slot}', f'{STATUS_NAMES[status]} {SLOT_NAMES[slot]}',
-                   f'{SLOT_NAMES[slot]} {STATUS_TEXT[status]}', slot, status)
+                   f'{SLOT_TEXT[slot]} {STATUS_TEXT[status]}', slot, status)
               for slot in SLOT_NAMES for status in STATUSES) + (
     Boon('wildfire', 'Wildfire', 'Burn lasts longer and spreads farther', requires=('burn',)),
     Boon('deep-freeze', 'Deep Freeze', 'Chill freezes at 2 stacks, for longer', requires=('chill',)),
     Boon('conductor', 'Conductor', 'Shock arcs to 4 foes, farther away', requires=('shock',)),
     Boon('thunderfrost', 'Thunderfrost', 'DUO: shattering a foe sends out a shock arc', requires=('chill', 'shock')),
     Boon('overload', 'Overload', 'DUO: shock arcs explode on burning foes', requires=('burn', 'shock')),
+    Boon('virulence', 'Virulence', 'Poison stacks up to 10', requires=('poison',)),
+    Boon('deep-roots', 'Deep Roots', 'Roots last longer and rooted foes take +50% damage', requires=('nature',)),
+    Boon('blight', 'Blight', 'DUO: poison ticks twice as fast on rooted foes', requires=('poison', 'nature')),
+    Boon('plague', 'Plague', 'DUO: a burning foe that dies spreads its poison with the fire',
+         requires=('burn', 'poison')),
+    Boon('keen-eye', 'Keen Eye', f'+{round(KEEN_EYE_CHANCE * 100)}% critical hit chance'),
 )
 BOONS_BY_KEY = {b.key: b for b in BOONS}
 BOON_CHOICES = 3
@@ -473,6 +496,10 @@ class Enemy:
         self.chill = 0
         self.chill_time = 0.0
         self.frozen = 0.0
+        self.poison = 0           # stacks
+        self.poison_time = 0.0
+        self.poison_tick = 0.0
+        self.rooted = 0.0
         self.warlord = False
 
     @property
@@ -592,6 +619,7 @@ class Strike:
     armored: bool = False
     killed: dict = field(default_factory=dict)
     backstabs: int = 0
+    crits: int = 0
     shattered: int = 0
     shocked: set = field(default_factory=set)   # each foe sends out at most one arc per attack
 
@@ -652,6 +680,7 @@ class Stats:
     attacks: int = 0
     musou_used: int = 0
     backstabs: int = 0
+    crits: int = 0
     shatters: int = 0
     status_kills: int = 0
 
@@ -1429,8 +1458,16 @@ class Game:
         return e.facing[0] * direction[0] + e.facing[1] * direction[1] > BACKSTAB_COS
 
     def _slot_status(self, spec):
-        boon = self.boons.get({'light': 'light', 'heavy': 'finisher', 'musou': 'musou'}.get(spec.kind))
-        return boon and boon.status
+        """The status this move applies, if any, and how strong a dose."""
+        if spec.kind == 'heavy':
+            boon = self.boons.get('finisher') if spec in STRONG_FINISHERS else None
+            return (boon.status, FINISHER_POTENCY) if boon else (None, 0)
+        boon = self.boons.get({'light': 'light', 'musou': 'musou'}.get(spec.kind))
+        return (boon.status, 1) if boon else (None, 0)
+
+    @property
+    def crit_chance(self):
+        return CRIT_CHANCE + (KEEN_EYE_CHANCE if self.has('keen-eye') else 0.0)
 
     def _hit(self, strike, e, direction, spec=None):
         spec, s, p = spec or strike.spec, self.stats, self.player
@@ -1451,6 +1488,13 @@ class Game:
             s.shatters += 1
         if e.kind is COMMANDER and self._near(self.room, 'keep'):
             damage *= KEEP_COMMANDER_DAMAGE
+        if e.rooted > 0:
+            damage *= DEEP_ROOTS_BONUS if self.has('deep-roots') else ROOT_BONUS
+        chance = self.crit_chance
+        if chance > 0 and self.rng.random() < chance:
+            damage *= CRIT_DAMAGE
+            strike.crits += 1
+            s.crits += 1
         damage = round(damage)
         dealt = min(damage, e.hp)
         strike.damage += dealt
@@ -1465,7 +1509,7 @@ class Game:
         strike.meter += spec.meter_per_hit
         if strike.hits == 1:
             self.hitstop = max(self.hitstop, spec.hitstop)
-        status = self._slot_status(spec)
+        status, potency = self._slot_status(spec)
         if e.hp <= 0:
             e.alive = False
             e.corpse = CORPSE_TIME
@@ -1477,10 +1521,17 @@ class Game:
             if e.burn > 0:
                 self._spread_burn(e)
         elif status == 'burn':
-            e.burn = self._burn_time()
+            e.burn = max(e.burn, self._burn_time() * potency)
         elif status == 'chill':
-            self._apply_chill(e)
-        if status == 'shock' or (shattered and self.has('thunderfrost')):
+            for _ in range(potency):
+                self._apply_chill(e)
+        elif status == 'poison':
+            self._apply_poison(e, potency)
+        elif status == 'nature':
+            e.rooted = max(e.rooted, (DEEP_ROOTS_TIME if self.has('deep-roots') else ROOT_TIME) * potency)
+        if status == 'shock':
+            self._shock_from(e, strike, potency)
+        elif shattered and self.has('thunderfrost'):
             self._shock_from(e, strike)
 
     # -------------------------------------------------------------- statuses
@@ -1490,9 +1541,17 @@ class Game:
 
     def _spread_burn(self, source):
         radius = WILDFIRE_SPREAD if self.has('wildfire') else BURN_SPREAD
+        plague = self.has('plague') and source.poison
         for o in self.alive_enemies():
             if o is not source and math.hypot(o.x - source.x, o.y - source.y) <= radius:
                 o.burn = max(o.burn, self._burn_time())
+                if plague:
+                    o.poison = max(o.poison, source.poison)
+                    o.poison_time = POISON_TIME
+
+    def _apply_poison(self, e, stacks=1):
+        e.poison = min(e.poison + stacks, VIRULENCE_MAX if self.has('virulence') else POISON_MAX)
+        e.poison_time = POISON_TIME
 
     def _apply_chill(self, e):
         freeze_at = DEEP_FREEZE_MAX if self.has('deep-freeze') else CHILL_MAX
@@ -1504,15 +1563,16 @@ class Game:
             e.state = 'stagger'
             e.stagger = max(e.stagger, e.frozen)
 
-    def _shock_from(self, source, strike):
+    def _shock_from(self, source, strike, potency=1):
         if source in strike.shocked:
             return
         strike.shocked.add(source)
         conductor = self.has('conductor')
         reach = CONDUCTOR_RANGE if conductor else SHOCK_RANGE
+        jumps = (CONDUCTOR_JUMPS if conductor else SHOCK_JUMPS) * potency
         near = sorted((math.hypot(o.x - source.x, o.y - source.y), i, o) for i, o in enumerate(self.alive_enemies())
                       if o is not source)
-        for dist, _, o in near[:CONDUCTOR_JUMPS if conductor else SHOCK_JUMPS]:
+        for dist, _, o in near[:jumps]:
             if dist > reach:
                 break
             self.arcs.append(Arc(source.x, source.y, o.x, o.y))
@@ -1561,6 +1621,17 @@ class Game:
             if e.chill_time <= 0:
                 e.chill = 0
         e.frozen = max(0.0, e.frozen - dt)
+        if e.poison:
+            # Blight checks the root before it wears off this frame.
+            interval = POISON_TICK / 2 if self.has('blight') and e.rooted > 0 else POISON_TICK
+            e.poison_tick += dt
+            while e.poison_tick >= interval and e.alive:
+                e.poison_tick -= interval
+                self._status_damage(e, POISON_TICK_DAMAGE * e.poison)
+            e.poison_time -= dt
+            if e.poison_time <= 0:
+                e.poison, e.poison_time, e.poison_tick = 0, 0.0, 0.0
+        e.rooted = max(0.0, e.rooted - dt)
 
     def _resolve(self, strike):
         p, spec = self.player, strike.spec
@@ -1590,6 +1661,8 @@ class Game:
             self.floaters.append(Floater('ARMOR', p.x, p.y + ASPECT * 2.5, 'dim', 0.5))
         if strike.backstabs:
             self.floaters.append(Floater('BACKSTAB!', p.x, p.y - ASPECT * 2.5, 'heavy', 1.0))
+        elif strike.crits:
+            self.floaters.append(Floater('CRIT!', p.x, p.y - ASPECT * 2.5, 'title', 0.8))
         if strike.shattered:
             self.floaters.append(Floater('SHATTER!', p.x, p.y + ASPECT * 2.5, 'musou', 1.0))
         if kills:
@@ -2007,6 +2080,8 @@ class Game:
             limit = e.speed * 1.6
             if speed > limit:
                 vx, vy = vx / speed * limit, vy / speed * limit
+            if e.rooted > 0:
+                vx = vy = 0.0
             e.x, e.y = self.clamp(e.x + vx * dt * slow, e.y + vy * dt * slow)
         self._resolve_overlaps(bodies)
 

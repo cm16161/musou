@@ -8,6 +8,8 @@ from musou.game import ASPECT, Game, Enemy
 from musou.input import InputHandler
 
 DT = 1.0 / g.FPS
+# Random crits would make exact-damage checks depend on the seed; crit tests switch them back on.
+g.CRIT_CHANCE = 0.0
 
 
 def run(game, seconds):
@@ -1250,6 +1252,145 @@ class Statuses(unittest.TestCase):
         game.request_attack('heavy')
         run(game, g.HEAVY.startup + DT)
         self.assertTrue(game.arcs)
+
+
+def finisher(game, stage):
+    """Starts the heavy that follows `stage` lights (C1 is stage 0)."""
+    game.player.combo_stage, game.player.combo_timer = stage, 1.0
+    game.request_attack('heavy')
+    spec = game.player.current
+    run(game, spec.startup + DT)
+    return spec
+
+
+class FinisherBoons(unittest.TestCase):
+    def test_finisher_boons_skip_c1_and_c2(self):
+        for stage in (0, 1):
+            game = with_boons(armed(g.SWORD, [(3, 0)]), 'burn-finisher')
+            finisher(game, stage)
+            self.assertLess(game.enemies[0].hp, 1000)
+            self.assertEqual(game.enemies[0].burn, 0)
+
+    def test_c3_and_c4_apply_a_double_dose(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'burn-finisher')
+        self.assertIs(finisher(game, 3), g.WHIRLWIND)
+        self.assertAlmostEqual(game.enemies[0].burn, g.BURN_TIME * g.FINISHER_POTENCY, delta=0.2)
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'chill-finisher')
+        finisher(game, 3)
+        self.assertEqual(game.enemies[0].chill, g.FINISHER_POTENCY)
+
+    def test_c3_finale_counts_as_a_finisher(self):
+        self.assertIn(g.EVISCERATE_END, g.STRONG_FINISHERS)
+        self.assertNotIn(g.HEAVY, g.STRONG_FINISHERS)
+        self.assertNotIn(g.FROST_NOVA, g.STRONG_FINISHERS)
+
+    def test_finisher_shock_reaches_twice_as_many(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)] + [(3 + i, 5) for i in range(6)]), 'shock-finisher')
+        source = game.enemies[0]
+        game._shock_from(source, g.Strike(g.WHIRLWIND), g.FINISHER_POTENCY)
+        self.assertEqual(len(game.arcs), g.SHOCK_JUMPS * g.FINISHER_POTENCY)
+
+
+class PoisonAndNature(unittest.TestCase):
+    def test_poison_stacks_up_to_its_cap_and_ticks_per_stack(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'poison-light')
+        e = game.enemies[0]
+        for _ in range(7):
+            game._apply_poison(e)
+        self.assertEqual(e.poison, g.POISON_MAX)
+        hp = e.hp
+        run(game, g.POISON_TICK + DT)
+        self.assertEqual(hp - e.hp, g.POISON_TICK_DAMAGE * g.POISON_MAX)
+
+    def test_poison_wears_off(self):
+        game = armed(g.SWORD, [(3, 0)])
+        e = game.enemies[0]
+        game._apply_poison(e, 2)
+        run(game, g.POISON_TIME + 0.1)
+        self.assertEqual(e.poison, 0)
+
+    def test_virulence_raises_the_cap(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'poison-light', 'virulence')
+        e = game.enemies[0]
+        game._apply_poison(e, 20)
+        self.assertEqual(e.poison, g.VIRULENCE_MAX)
+
+    def test_light_hits_add_poison(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'poison-light')
+        game.request_attack('light')
+        self.assertEqual(game.enemies[0].poison, 1)
+
+    def test_roots_hold_foes_in_place_and_expose_them(self):
+        game = with_boons(arena([(20, 0)]), 'nature-light')
+        e = game.enemies[0]
+        e.squad = None
+        e.rooted = 1.0
+        x, y = e.x, e.y
+        run(game, 0.5)
+        self.assertAlmostEqual(e.x, x, places=3)
+        self.assertAlmostEqual(e.y, y, places=3)
+        game = armed(g.SWORD, [(3, 0)])
+        game.enemies[0].rooted = 1.0
+        game.request_attack('light')
+        self.assertEqual(1000 - game.enemies[0].hp, round(g.LIGHT_1.damage * g.ROOT_BONUS))
+
+    def test_nature_hits_root_and_deep_roots_last_longer(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'nature-light')
+        game.request_attack('light')
+        self.assertEqual(game.enemies[0].rooted, g.ROOT_TIME)
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'nature-light', 'deep-roots')
+        game.request_attack('light')
+        self.assertEqual(game.enemies[0].rooted, g.DEEP_ROOTS_TIME)
+
+    def test_blight_doubles_poison_ticks_on_rooted_foes(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (-6, 0)]), 'poison-light', 'nature-light', 'blight')
+        rooted, free = game.enemies
+        for e in game.enemies:
+            game._apply_poison(e, 1)
+        rooted.rooted = 5.0
+        run(game, 1.0 + DT)
+        self.assertEqual(1000 - rooted.hp, 2 * (1000 - free.hp))
+
+    def test_plague_spreads_poison_with_the_fire(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (5, 0)]), 'burn-light', 'poison-light', 'plague')
+        source, neighbour = game.enemies
+        source.burn, source.poison = 3.0, 4
+        game._status_damage(source, 10000)
+        self.assertGreater(neighbour.burn, 0)
+        self.assertEqual(neighbour.poison, 4)
+
+
+class CriticalHits(unittest.TestCase):
+    def setUp(self):
+        self.saved = g.CRIT_CHANCE
+
+    def tearDown(self):
+        g.CRIT_CHANCE = self.saved
+
+    def test_a_crit_doubles_the_hit(self):
+        g.CRIT_CHANCE = 1.0
+        game = armed(g.SWORD, [(3, 0)])
+        game.request_attack('light')
+        self.assertEqual(1000 - game.enemies[0].hp, g.LIGHT_1.damage * g.CRIT_DAMAGE)
+        self.assertEqual(game.stats.crits, 1)
+
+    def test_crits_land_at_about_the_base_rate_and_keen_eye_raises_it(self):
+        g.CRIT_CHANCE = 0.05
+        game = armed(g.SWORD, [])
+        self.assertAlmostEqual(game.crit_chance, 0.05)
+        with_boons(game, 'keen-eye')
+        self.assertAlmostEqual(game.crit_chance, 0.05 + g.KEEN_EYE_CHANCE)
+        hits = 0
+        for _ in range(2000):
+            e = place(game, g.INFANTRY, 3, 0)
+            e.hp = e.max_hp = 1000
+            game._hit(g.Strike(g.LIGHT_1), e, (1.0, 0.0))
+            hits += 1000 - e.hp == g.LIGHT_1.damage * g.CRIT_DAMAGE
+            game.enemies.remove(e)
+        self.assertAlmostEqual(hits / 2000, 0.15, delta=0.03)
+
+    def test_keen_eye_is_offered_without_any_status(self):
+        self.assertEqual(g.BOONS_BY_KEY['keen-eye'].requires, ())
 
 
 class Backstab(unittest.TestCase):
