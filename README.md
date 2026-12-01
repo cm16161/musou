@@ -27,17 +27,20 @@ chambers (`O`) and a chamber under threat (`!`, blinking).
    the far side.
 3. While the Commander lives, reinforcements keep coming: whenever half or fewer
    remain, a wave is announced (blinking `!` at the edge, banner on the bottom
-   border) and arrives 2.5s later to bring the room back to full strength. Each arrival
-   restores 20 HP ("second wind").
+   border) and arrives 2.5s later to bring the room back to full strength.
 4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
-   and the chamber is **claimed**: you recover 40 HP and gain its perk.
+   and the chamber is **claimed**: you gain its perk.
+
+Claiming a chamber and reinforcement waves do not heal you. The only healing is
+the +25 HP for killing a Commander.
 5. Each chamber you hold makes the next garrison and boss tougher, with one
    more Veteran.
 
 If you retreat, the garrison stays where it is. The survivors, Commander
-included, regain 1.5% of their HP per second while you are away, so a long
-detour throws away your progress. When you come back they have fallen back
-from the doorway you enter by.
+included, regain 1.5% of their HP per second while you are away. While the
+Commander lives, the garrison also brings back one fallen soldier every 4s you
+are gone, up to full strength, so a detour costs you part of the fight you left.
+When you come back they have fallen back from the doorway you enter by.
 
 ### Allies
 
@@ -52,16 +55,26 @@ the one you are attacking means more help.
 
 About 45s after you first hold a chamber, and every 40-60s after that, a
 hostile chamber whose Commander is alive marches on one of your chambers next
-door. The log names both chambers, the target blinks `!` on the minimap and the
-HUD counts down from 20s.
+door. Up to two attacks can be under way at once, each from a different
+chamber against a different target. The log names both chambers, each target
+blinks `!` on the minimap and the minimap status counts down (`ATTACK 14s`).
 
-- **Be there when the countdown ends** and the assault force (18 strong at the default garrison size) comes in
-  through the doorway it is attacking from. Defeat it to hold the chamber.
-  Walking out mid-fight loses the chamber.
-- **Be elsewhere** and the chamber falls. Its new garrison has no Commander, so
-  retaking it has no reinforcement waves.
+When the countdown ends, the assault force (18 strong at the default garrison
+size) arrives:
+
+- **If you are there**, it comes in through the doorway it is attacking from.
+  Defeat it to hold the chamber. Walking out mid-fight loses the chamber.
+- **If you are elsewhere**, it besieges the chamber, which falls 15s later
+  (`FALLS 9s`). Get there in time and you fight the force as if you had been
+  waiting. If it falls, its new garrison has no Commander, so retaking it has
+  no reinforcement waves.
 - **Kill the marching Commander** before the countdown ends to call the attack
   off.
+
+On a timed mission shorter than 10 minutes, the first attack, the gap between
+attacks and the warning all shrink with the time limit, down to half. The
+warning never drops below 12s. On a 5-minute mission the first attack comes
+about 22s after you first hold a chamber, then every 20-30s, with 12s warning.
 
 The Camp is never attacked.
 

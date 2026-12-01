@@ -27,7 +27,6 @@ REINFORCE_MIN_DISTANCE = 20.0
 WAVE_HP_GROWTH = 0.06
 WAVE_SPEED_GROWTH = 0.03
 WAVE_SCALE_CAP = 10
-WAVE_HEAL = 20
 ENEMY_HP = 54
 INITIAL_VETERANS = 3
 VETERAN_CHANCE = (0.10, 0.04, 0.35)   # base, per wave, cap
@@ -75,8 +74,8 @@ PERK_TEXT = {
     'tower': '+10s warning before attacks',
     'fort': 'shields your chambers nearby',
 }
-ROOM_CLAIM_HEAL = 40
 GARRISON_REGEN = 0.015   # fraction of max HP regained per second while the player is elsewhere
+GARRISON_REFILL = 4.0    # while its Commander lives, a garrison brings back one fallen soldier this often while you are away
 ENTRY_CLEARANCE = 8.0    # returning to a garrisoned chamber pushes defenders at least this far from the door
 
 ALLY_FIRST = 2.0
@@ -91,6 +90,12 @@ ASSAULT_FIRST = 45.0
 ASSAULT_INTERVAL = (40.0, 60.0)
 ASSAULT_RETRY = 5.0
 ASSAULT_WARNING = 20.0
+ASSAULT_WARNING_MIN = 12.0
+MAX_ASSAULTS = 2
+ASSAULT_HOLD = 15.0      # an arrived assault takes this long to overrun a chamber you are not in
+# Timed missions shorter than this scale assault timings down with them, to no less than half.
+ASSAULT_TEMPO_REFERENCE = 600.0
+ASSAULT_TEMPO_MIN = 0.5
 TOWER_WARNING_BONUS = 10.0
 ASSAULT_SIZE = 18
 KEEP_COMMANDER_DAMAGE = 1.5
@@ -416,6 +421,12 @@ class Assault:
     source: Room
     target: Room
     timer: float
+    force: list = None    # set once it arrives and starts besieging the target
+    hold: float = 0.0     # time left before the besieged chamber falls
+
+    @property
+    def besieging(self):
+        return self.force is not None
 
 
 @dataclass
@@ -501,8 +512,8 @@ class Game:
         self.enemies = []
         self.allies = []
         self.support_timer = ALLY_FIRST
-        self.assault = None
-        self.assault_timer = ASSAULT_FIRST
+        self.assaults = []
+        self.assault_timer = ASSAULT_FIRST * self.assault_tempo
         self.effects = []
         self.projectiles = []
         self.floaters = []
@@ -554,6 +565,19 @@ class Game:
     @property
     def time_left(self):
         return max(0.0, self.mission.time_limit - self.time) if self.mission.time_limit else None
+
+    @property
+    def assault_tempo(self):
+        """Multiplier on assault timings, so short missions see the same number of attacks as long ones."""
+        limit = self.mission.time_limit
+        if not limit:
+            return 1.0
+        return min(1.0, max(ASSAULT_TEMPO_MIN, limit / ASSAULT_TEMPO_REFERENCE))
+
+    @property
+    def assault(self):
+        """The assault most recently declared, if any."""
+        return self.assaults[-1] if self.assaults else None
 
     @property
     def max_x(self):
@@ -650,7 +674,12 @@ class Game:
         self.buffered = None
         self.allies = []
         self.support_timer = ALLY_FIRST
-        if room.claimed:
+        siege = next((a for a in self.assaults if a.target is room and a.besieging), None)
+        if siege:
+            self.enemies = []
+            self.assaults.remove(siege)
+            self._defend(room, siege.force)
+        elif room.claimed:
             self.enemies = []
             self.add_log(f'Entered {room.name} (yours)', 'dim')
         elif room.garrison is None:
@@ -659,8 +688,12 @@ class Game:
             self.flash, self.flash_kind = 0.15, 'heavy'
         else:
             self.enemies = room.garrison
-            self._regroup(self.time - room.left_at)
+            away = self.time - room.left_at
+            self._regroup(away)
+            rejoined = self._refill(away)
             self.add_log(f'{room.name}: {len(self.enemies)} regroup', 'hurt')
+            if rejoined:
+                self.add_log(f'{rejoined} fresh soldiers rejoined', 'hurt')
 
     def _leave_room(self):
         room = self.room
@@ -691,6 +724,18 @@ class Game:
                     ux, uy = normalize(self.width / 2 - p.x, self.height * ASPECT / 2 - p.y)
                 e.x, e.y = self.clamp(p.x + ux * ENTRY_CLEARANCE, p.y + uy * ENTRY_CLEARANCE)
 
+    def _refill(self, away):
+        """While its Commander lives, a garrison brings back fallen soldiers during the player's absence."""
+        if not any(e.kind is COMMANDER for e in self.enemies):
+            return 0
+        count = min(self.mission.garrison - len(self.enemies), int(away / GARRISON_REFILL))
+        remaining = count
+        while remaining > 0:
+            n = min(REINFORCE_GROUP, remaining)
+            self.enemies.extend(self._raise_squad(*self._edge_point(), n, self._level(), *self._needed_role()))
+            remaining -= n
+        return count
+
     def _claim_room(self):
         room, p = self.room, self.player
         room.claimed = True
@@ -706,10 +751,6 @@ class Game:
             self.add_log(f'{room.name} CLAIMED! ({self.held}/{self.chambers_total})', 'musou')
             self.add_log(f'Perk: {PERK_TEXT[room.perk]}', 'info')
             banner = 'CHAMBER CLAIMED!'
-        healed = min(ROOM_CLAIM_HEAL, PLAYER_HP - p.hp)
-        p.hp += healed
-        if healed:
-            self.add_log(f'Rest: +{healed} HP', 'kill')
         self.floaters.append(Floater(banner, p.x, p.y - ASPECT * 2, 'musou', 2.0))
         self.flash, self.flash_kind = 0.4, 'musou_border'
         if all(r.claimed for r in self.rooms.values()):
@@ -790,10 +831,6 @@ class Game:
         if self.reinforce_timer > 0:
             return
         self.room_wave += 1
-        healed = min(WAVE_HEAL, PLAYER_HP - self.player.hp)
-        self.player.hp += healed
-        if healed:
-            self.add_log(f'Second wind: +{healed} HP', 'kill')
         level = self._level()
         remaining = self._wave_size(alive)
         for i, (gx, gy) in enumerate(self.reinforce_points):
@@ -862,46 +899,51 @@ class Game:
 
     def _update_assault(self, dt):
         """Hostile chambers with a living Commander strike back at claimed chambers next door."""
-        a = self.assault
-        if a is None:
-            if self.held:
-                self.assault_timer -= dt
-                if self.assault_timer <= 0:
-                    self._declare_assault()
-            return
-        if not self.has_commander(a.source) or not a.target.claimed:
-            self.add_log(f'{a.source.name} stands down', 'kill')
-            self._end_assault()
-            return
-        a.timer -= dt
-        if a.timer <= 0:
-            self._launch_assault(a)
-            self._end_assault()
-
-    def _end_assault(self):
-        self.assault = None
-        self.assault_timer = self.rng.uniform(*ASSAULT_INTERVAL)
+        for a in list(self.assaults):
+            if a.besieging:
+                a.hold -= dt
+                if a.hold <= 0:
+                    self.assaults.remove(a)
+                    self._overrun(a)
+                continue
+            if not self.has_commander(a.source) or not a.target.claimed:
+                self.add_log(f'{a.source.name} stands down', 'kill')
+                self.assaults.remove(a)
+                continue
+            a.timer -= dt
+            if a.timer <= 0:
+                self._launch_assault(a)
+        if self.held and len(self.assaults) < MAX_ASSAULTS:
+            self.assault_timer -= dt
+            if self.assault_timer <= 0:
+                self._declare_assault()
 
     def _declare_assault(self):
+        self.assault_timer = self.rng.uniform(*ASSAULT_INTERVAL) * self.assault_tempo
+        targeted = {a.target for a in self.assaults}
+        marching = {a.source for a in self.assaults}
         candidates = []
         for target in self.rooms.values():
-            if not target.claimed or (target.gx, target.gy) == self.home or self._near(target, 'fort'):
+            if (not target.claimed or (target.gx, target.gy) == self.home or self._near(target, 'fort')
+                    or target in targeted):
                 continue
             for source in self.neighbours(target):
-                if not source.claimed and source is not self.room and self.has_commander(source):
+                if (not source.claimed and source is not self.room and source not in marching
+                        and self.has_commander(source)):
                     candidates.append((source, target))
         if not candidates:
             self.assault_timer = ASSAULT_RETRY
             return
         source, target = self.rng.choice(candidates)
-        warning = ASSAULT_WARNING + (TOWER_WARNING_BONUS if self._perk_held('tower') else 0.0)
-        self.assault = Assault(source, target, warning)
+        warning = max(ASSAULT_WARNING_MIN, ASSAULT_WARNING * self.assault_tempo)
+        warning += TOWER_WARNING_BONUS if self._perk_held('tower') else 0.0
+        self.assaults.append(Assault(source, target, warning))
         self.add_log(f'ATTACK on {target.name}!', 'hurt')
         self.add_log(f'from {source.name}: {warning:.0f}s', 'hurt')
 
     def _launch_assault(self, a):
+        """The force arrives: you fight it at once if you are there, otherwise it besieges the chamber."""
         target = a.target
-        target.claimed = False
         x, y = self.door_point(self._side_towards(target, a.source), inset=3.0)
         size = max(3, round(ASSAULT_SIZE * self.mission.scale))
         level, third = self._level(), size // 3
@@ -909,17 +951,29 @@ class Game:
                  + self._raise_squad(x, y, third, level, 'flank', -1, spread=5.0)
                  + self._raise_squad(x, y, third, level, 'flank', 1, spread=5.0))
         if target is self.room:
-            target.defending = True
-            self.enemies.extend(force)
-            self.support_timer = ALLY_FIRST
-            self.add_log(f'{target.name}: HOLD IT!', 'hurt')
-            self.flash, self.flash_kind = 0.3, 'heavy'
-        else:
-            target.garrison = force
-            target.wave = 0
-            target.left_at = self.time
-            self.stats.rooms_lost += 1
-            self.add_log(f'{target.name} has fallen!', 'hurt')
+            self.assaults.remove(a)
+            self._defend(target, force)
+            return
+        a.force, a.hold = force, ASSAULT_HOLD
+        self.add_log(f'{target.name} BESIEGED!', 'hurt')
+        self.add_log(f'It falls in {ASSAULT_HOLD:.0f}s', 'hurt')
+
+    def _defend(self, room, force):
+        room.claimed = False
+        room.defending = True
+        self.enemies.extend(force)
+        self.support_timer = ALLY_FIRST
+        self.add_log(f'{room.name}: HOLD IT!', 'hurt')
+        self.flash, self.flash_kind = 0.3, 'heavy'
+
+    def _overrun(self, a):
+        target = a.target
+        target.claimed = False
+        target.garrison = a.force
+        target.wave = 0
+        target.left_at = self.time
+        self.stats.rooms_lost += 1
+        self.add_log(f'{target.name} has fallen!', 'hurt')
 
     # ------------------------------------------------------------------ log
 

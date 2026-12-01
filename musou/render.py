@@ -435,9 +435,11 @@ class Renderer:
 
     def _minimap(self, game, x, y):
         """Draws the board and returns how many rows it used."""
-        assault = game.assault
-        if assault:
-            status, status_style = f'ATTACK IN {assault.timer:.0f}s', 'hurt'
+        targets = {a.target for a in game.assaults}
+        if game.assaults:
+            parts = [f'FALLS {a.hold:.0f}s' if a.besieging else f'ATTACK {a.timer:.0f}s'
+                     for a in sorted(game.assaults, key=lambda a: a.hold if a.besieging else a.timer)]
+            status, status_style = ' | '.join(parts), 'hurt'
         else:
             status, status_style = f'Held {game.held}/{game.chambers_total}', 'kill'
         legend = [('@ you  + camp  O yours', 'dim'), ('C hostile  ! attacked', 'dim'), (status, status_style)]
@@ -451,7 +453,7 @@ class Renderer:
                 continue
             for gx in range(m.cols):
                 room = game.rooms[(gx, gy)]
-                if assault and room is assault.target and (blink or room is not game.room):
+                if room in targets and (blink or room is not game.room):
                     glyph, style, extra = '!', 'hurt', curses.A_REVERSE | curses.A_BOLD
                 elif room is game.room:
                     glyph, style, extra = '@', 'player', curses.A_REVERSE
