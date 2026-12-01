@@ -168,6 +168,7 @@ class Renderer:
         charging = p.current
         if charging and charging.kind == 'heavy' and p.startup > 0 and not (charging.dash and charging.shape != 'line'):
             ox, oy = (p.x, p.y) if charging.shape in ('arc', 'circle') else self._cell_centre(p)
+            ox, oy = ox + p.aim[0] * charging.offset, oy + p.aim[1] * charging.offset
             for col, row, dx, dy in self._effect_cells(game, ox, oy, charging.reach):
                 if in_area(charging, dx, dy, p.aim) and (col + row) % 2 == 0:
                     self.put(row + 1, col + 1, '.', 'heavy', curses.A_DIM)
@@ -344,14 +345,15 @@ class Renderer:
         self.put(y, x + 11, action[:HUD_WIDTH - 11], style)
         y += 1
         line('Wpn')
-        col = x + 6
+        shown = game.pending_weapon or p.weapon
+        self.put(y, x + 6, shown.name, 'light' if game.pending_weapon else 'player')
+        col = x + 15
         for i, weapon in enumerate(WEAPONS, start=1):
             current = weapon is p.weapon
             pending = weapon is game.pending_weapon
-            label = f'{i} {weapon.name}'
-            self.put(y, col, label, 'player' if current else 'light' if pending else 'dim',
+            self.put(y, col, str(i), 'player' if current else 'light' if pending else 'dim',
                      curses.A_REVERSE if current else 0)
-            col += len(label) + 1
+            col += 2
         y += 1
         line('Combo ')
         chain = len(p.weapon.lights)
@@ -417,7 +419,7 @@ class Renderer:
 
         line('-- Controls ' + '-' * (HUD_WIDTH - 13), 'dim')
         y += 1
-        for text in ('WASD move  arrows aim  1-4 weapon',
+        for text in ('WASD move  arrows aim  1-6 weapon',
                      'SPACE light H heavy M musou Q quit',
                      'a ally K captain  e/v/{C} foes'):
             line(text)

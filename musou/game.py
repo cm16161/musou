@@ -130,7 +130,8 @@ class AttackSpec:
     interval: float = 0.0  # ...this far apart
     finale: 'AttackSpec' = None  # struck one interval after the last repeat
     rays: int = 1         # lines/arcs struck in this many evenly spaced directions at once
-    spin: float = 0.0     # degrees each repeat of a volley is rotated by
+    spin: float = 0.0     # degrees each repeat of a volley (or of a multi-ray strike) is rotated by
+    offset: float = 0.0   # circles land this far along each ray instead of around the player (spells)
     arrows: int = 0
     spread: float = 0.0   # degrees either side of the aim; 360 fires a full ring
     pierce: bool = False
@@ -205,11 +206,49 @@ ARROW_STORM = AttackSpec('ARROW STORM', 'arrow', 34.0, 0, 40, 8.0, 1.6, 0.0, 0.6
                          kind='musou', width=0.5, arrows=16, spread=360, pierce=True, repeat=4, interval=0.15,
                          spin=11.25)
 
+TWIN_SLASH = AttackSpec('Twin Slash', 'arc', 5.5, 60, 8, 1.5, 0.3, 0.0, 0.10, 0.45, 0.85, 0.12, 0.0,
+                        repeat=2, interval=0.06)
+CROSS_CUT = AttackSpec('Cross Cut', 'arc', 6.0, 90, 10, 4.0, 0.45, 0.0, 0.18, 0.55, 0.8, 0.15, 0.03,
+                       repeat=2, interval=0.07)
+SHADOW_STEP = AttackSpec('Shadow Step', 'line', 9.0, 0, 28, 6.0, 0.9, 0.05, 0.30, 1.0, 0.0, 0.2, 0.06,
+                         kind='heavy', width=2.0, dash=8.0)
+BLADE_DANCE = AttackSpec('Blade Dance', 'circle', 6.5, 180, 9, 1.0, 0.6, 0.05, 0.35, 0.5, 0.7, 0.12, 0.02,
+                         kind='heavy', repeat=5, interval=0.08)
+FAN_OF_KNIVES = AttackSpec('Fan of Knives', 'arrow', 20.0, 0, 18, 3.0, 0.6, 0.1, 0.35, 0.6, 0.3, 0.0, 0.03,
+                           kind='heavy', width=0.5, arrows=7, spread=35)
+EVISCERATE_END = AttackSpec('Eviscerate', 'arc', 7.5, 80, 45, 10.0, 1.2, 0.0, 0.45, 1.2, 0.0, 0.3, 0.1,
+                            kind='heavy')
+EVISCERATE = AttackSpec('Eviscerate', 'line', 8.0, 0, 10, 0.8, 0.5, 0.1, 0.45, 0.4, 0.2, 0.1, 0.02,
+                        kind='heavy', width=1.6, repeat=6, interval=0.06, finale=EVISCERATE_END)
+SHADOW_STORM_END = AttackSpec('Final Shadow', 'circle', 12.0, 180, 70, 14.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.5, 0.12,
+                              kind='musou')
+SHADOW_STORM = AttackSpec('SHADOW STORM', 'circle', 7.5, 180, 20, 4.0, 1.6, 0.0, 0.5, 0.0, 0.0, 0.15, 0.04,
+                          kind='musou', dash=2.2, repeat=12, interval=0.09, finale=SHADOW_STORM_END)
+
+FIREBOLT = AttackSpec('Firebolt', 'arrow', 26.0, 0, 15, 3.0, 0.4, 0.06, 0.18, 0.6, 0.6, 0.0, 0.0,
+                      width=0.6, arrows=1, pierce=True)
+FIREBALL = AttackSpec('Fireball', 'circle', 5.0, 180, 26, 6.0, 0.6, 0.15, 0.35, 0.8, 0.4, 0.25, 0.04, offset=6.5)
+METEOR = AttackSpec('Meteor', 'circle', 6.5, 180, 55, 12.0, 1.2, 0.55, 0.5, 1.2, 0.2, 0.35, 0.12,
+                    kind='heavy', offset=12.0)
+# Stagger stays under the Commander's threshold so only Musou can stagger it.
+FROST_NOVA = AttackSpec('Frost Nova', 'circle', 8.0, 180, 16, 3.0, 1.4, 0.1, 0.4, 0.8, 0.3, 0.3, 0.05, kind='heavy')
+CHAIN_LIGHTNING = AttackSpec('Chain Lightning', 'line', 22.0, 0, 18, 2.5, 0.6, 0.15, 0.4, 0.6, 0.2, 0.15, 0.03,
+                             kind='heavy', width=1.2, repeat=3, interval=0.1)
+BLIZZARD = AttackSpec('Blizzard', 'circle', 7.0, 180, 11, 1.0, 0.7, 0.2, 0.4, 0.4, 0.5, 0.18, 0.02,
+                      kind='heavy', offset=10.0, repeat=6, interval=0.2)
+CATACLYSM_END = AttackSpec('Cataclysm', 'circle', 16.0, 180, 80, 16.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.6, 0.15,
+                           kind='musou')
+CATACLYSM = AttackSpec('CATACLYSM', 'circle', 6.0, 180, 50, 10.0, 1.6, 0.0, 0.6, 0.0, 0.0, 0.4, 0.1,
+                       kind='musou', offset=11.0, rays=6, repeat=3, interval=0.3, spin=30.0, finale=CATACLYSM_END)
+
 SWORD = Weapon('Sword', (LIGHT_1, LIGHT_2, LIGHT_3), (HEAVY, RISING_GALE, DASH_STRIKE, WHIRLWIND), THOUSAND_CUTS)
 SPEAR = Weapon('Spear', (THRUST, THRUST, LUNGE), (SKEWER, SPEAR_SWEEP, FLURRY, POLE_VAULT), DRAGON_CHARGE)
 AXE = Weapon('Axe', (CHOP, CLEAVE, OVERHEAD), (EARTHSHAKER, CYCLONE, AXE_THROW, FISSURE), EARTHSPLITTER)
 BOW = Weapon('Bow', (SHOT, SHOT, SPREAD), (POWER_SHOT, BACKSTEP_SHOT, RAPID_FIRE, SCATTER_VOLLEY), ARROW_STORM)
-WEAPONS = (SWORD, SPEAR, AXE, BOW)
+DAGGERS = Weapon('Daggers', (TWIN_SLASH, TWIN_SLASH, CROSS_CUT),
+                 (SHADOW_STEP, BLADE_DANCE, FAN_OF_KNIVES, EVISCERATE), SHADOW_STORM)
+MAGIC = Weapon('Magic', (FIREBOLT, FIREBOLT, FIREBALL), (METEOR, FROST_NOVA, CHAIN_LIGHTNING, BLIZZARD), CATACLYSM)
+WEAPONS = (SWORD, SPEAR, AXE, BOW, DAGGERS, MAGIC)
 
 COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0, kind='enemy')
 
@@ -1163,15 +1202,18 @@ class Game:
             self._phase_done(strike)
             return
 
-        aims = [rotate(p.aim, 360 * i / spec.rays) for i in range(spec.rays)]
+        aims = [rotate(p.aim, 360 * i / spec.rays + spec.spin * (strike.phase - 1)) for i in range(spec.rays)]
+        centres = [(ox + a[0] * spec.offset, oy + a[1] * spec.offset) for a in aims]
         for e in self.enemies:
             if not e.alive:
                 continue
             ex, ey = cell_center(e.x, e.y)
-            dx, dy = ex - ox, ey - oy
-            aim = next((a for a in aims if in_area(spec, dx, dy, a, e.kind.radius - INFANTRY.radius)), None)
-            if aim is None:
+            slack = e.kind.radius - INFANTRY.radius
+            found = next(((a, ex - cx, ey - cy) for a, (cx, cy) in zip(aims, centres)
+                          if in_area(spec, ex - cx, ey - cy, a, slack)), None)
+            if found is None:
                 continue
+            aim, dx, dy = found
             radial = normalize(dx, dy) if math.hypot(dx, dy) > 0.1 else aim
             if spec.shape == 'arc':
                 direction = normalize(radial[0] + aim[0] * 0.8, radial[1] + aim[1] * 0.8)
@@ -1182,8 +1224,8 @@ class Game:
             self._hit(strike, e, direction)
 
         stage = p.combo_stage if spec.kind == 'light' else strike.phase
-        for aim in aims:
-            self.effects.append(Effect(spec, ox, oy, aim, -1 if stage % 2 == 0 else 1))
+        for aim, (cx, cy) in zip(aims, centres):
+            self.effects.append(Effect(spec, cx, cy, aim, -1 if stage % 2 == 0 else 1))
         self._phase_done(strike)
 
     def _phase_done(self, strike):

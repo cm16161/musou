@@ -117,7 +117,7 @@ matters. The HUD shows the current chamber's perk.
 
 ## Weapons and combos
 
-Press 1-4 to switch weapons. A switch during an attack takes effect once the
+Press 1-6 to switch weapons. A switch during an attack takes effect once the
 attack finishes, and it resets the combo.
 
 Every weapon has a 3-hit light chain (Space, Space, Space). Pressing H ends the
@@ -135,13 +135,25 @@ each light, and the HUD line `H >` shows which finisher H will do right now.
 | C4: Space x3, H | Whirlwind: spin 4 times | Pole Vault: vault 5 forward and slam a wide area on landing | Fissure: a long, wide shockwave down the aim line | Scatter Volley: 9 piercing arrows in a cone |
 | Musou: M | Thousand Cuts: 5 dash-slashes, each toward wherever you aim at that moment, then a burst around you | Dragon Charge: charge across the room in a wide band, then charge again in your new aim direction | Earthsplitter: 8 fissures in a star around you, twice | Arrow Storm: 4 rings of 16 piercing arrows, each rotated to form a spiral |
 
+| | Daggers | Magic |
+|---|---|---|
+| Lights | Twin Slash, Twin Slash, Cross Cut: short, quick arcs that each cut twice; you keep most of your speed while attacking. Too light to interrupt a Veteran | Firebolt, Firebolt, Fireball: piercing bolts, then a fireball that bursts about 6 cells ahead of you |
+| C1: H | Shadow Step: dash 8 forward, cutting everything along the way | Meteor: after a long wind-up (its landing zone is shown), a heavy blast 12 cells ahead |
+| C2: Space H | Blade Dance: 5 quick spinning cuts around you | Frost Nova: a burst around you that freezes Veterans (long stagger), though not the Commander |
+| C3: Space Space H | Fan of Knives: 7 knives in a cone | Chain Lightning: 3 bolts down a long, narrow line |
+| C4: Space x3, H | Eviscerate: 6 rapid stabs, then a hard-hitting slash | Blizzard: 6 pulses of frost on an area 10 cells ahead |
+| Musou: M | Shadow Storm: a whirling storm you steer through the room for 12 pulses, ending in a wide burst | Cataclysm: 3 rings of 6 meteors 11 cells out, each ring rotated to form a spiral, then a huge blast around you |
+
 The Sword and Axe clear crowds most easily. The Spear rewards lining enemies
 up. The Bow is weak up close, so keep moving: Backstep Shot (C2) helps you
-escape.
+escape. The Daggers are the fastest and most mobile, but only their finishers
+deal with Veterans. Magic strikes at a distance: most spells land ahead of you
+rather than around you, so keep the crowd at range and use Frost Nova (C2)
+when it closes in.
 
 You are invulnerable for the whole of a Musou. The Sword and Spear Musous go
-wherever you aim, so steer them into the crowd. The Axe and Bow Musous cover
-every direction.
+wherever you aim, so steer them into the crowd, and so does the Daggers'
+Shadow Storm. The Axe, Bow and Magic Musous cover every direction.
 
 ## Enemies
 
@@ -203,7 +215,7 @@ python3 -m unittest discover tests
 |---|---|
 | W A S D | Move (hold two for diagonals) |
 | Arrow keys | Aim (tap two together for diagonals, e.g. Up+Right = up-right) |
-| 1 2 3 4 | Switch weapon: Sword, Spear, Axe, Bow |
+| 1 - 6 | Switch weapon: Sword, Spear, Axe, Bow, Daggers, Magic |
 | Space | Light attack; press up to 3 times in a row for a combo |
 | H | Heavy attack; after 1-3 lights, a combo finisher instead |
 | M | Musou attack (needs a full meter) |

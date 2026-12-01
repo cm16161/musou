@@ -1261,6 +1261,70 @@ class Weapons(unittest.TestCase):
         self.assertEqual([e.hp < 1000 for e in game.enemies], [True] * 5 + [False])
         self.assertEqual(sum(fx.spec is g.EARTHSPLITTER for fx in game.effects), 8)
 
+    def test_daggers_cut_twice_per_light(self):
+        game = armed(g.DAGGERS, [(3, 0)])
+        game.request_attack('light')
+        run(game, g.TWIN_SLASH.interval + DT)
+        self.assertEqual(game.enemies[0].hp, 1000 - 2 * g.TWIN_SLASH.damage)
+
+    def test_dagger_lights_cannot_interrupt_veterans(self):
+        game = arena([])
+        game.select_weapon(g.WEAPONS.index(g.DAGGERS))
+        v = place(game, g.VETERAN, 3, 0)
+        v.state, v.windup = 'windup', 0.5
+        game.request_attack('light')
+        run(game, 0.1)
+        self.assertEqual(v.state, 'windup')
+        self.assertLess(v.hp, v.max_hp)
+
+    def test_shadow_storm_carries_you_through_the_crowd(self):
+        game = armed(g.DAGGERS, [(10, 0), (20, 0), (0, 20)])
+        start = game.player.x
+        game.player.meter = 100
+        game.request_attack('musou')
+        wait_until_ready(game)
+        self.assertAlmostEqual(game.player.x - start, g.SHADOW_STORM.dash * g.SHADOW_STORM.repeat, delta=0.01)
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, False])
+
+    def test_spells_land_ahead_of_you_not_around_you(self):
+        game = armed(g.MAGIC, [(2, 0), (g.METEOR.offset, 0), (-g.METEOR.offset, 0)])
+        game.request_attack('heavy')
+        wait_until_ready(game)
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [False, True, False])
+
+    def test_meteor_is_telegraphed_before_it_lands(self):
+        game = armed(g.MAGIC, [(g.METEOR.offset, 0)])
+        game.request_attack('heavy')
+        run(game, g.METEOR.startup - 0.1)
+        self.assertEqual(game.enemies[0].hp, 1000)
+        run(game, 0.2)
+        self.assertLess(game.enemies[0].hp, 1000)
+
+    def test_frost_nova_freezes_veterans_but_not_the_commander(self):
+        game = arena([])
+        game.select_weapon(g.WEAPONS.index(g.MAGIC))
+        v = place(game, g.VETERAN, 3, 0)
+        boss = place(game, g.COMMANDER, -4, 0)
+        v.hp = v.max_hp = boss.hp = boss.max_hp = 1000
+        game.player.combo_stage, game.player.combo_timer = 1, 1.0
+        game.request_attack('heavy')
+        run(game, g.FROST_NOVA.startup + DT)
+        self.assertEqual(v.state, 'stagger')
+        self.assertNotEqual(boss.state, 'stagger')
+
+    def test_cataclysm_rains_a_spiral_of_meteors_then_a_blast(self):
+        game = armed(g.MAGIC, [(11, 0), (-11, 0), (5.5, 9.5), (0, -3)])
+        game.player.meter = 100
+        game.request_attack('musou')
+        self.assertEqual(sum(fx.spec is g.CATACLYSM for fx in game.effects), 6)
+        self.assertEqual([e.hp < 1000 for e in game.enemies], [True, True, True, False])
+        first = {(round(fx.x), round(fx.y)) for fx in game.effects if fx.spec is g.CATACLYSM}
+        run(game, g.CATACLYSM.interval + DT)
+        second = {(round(fx.x), round(fx.y)) for fx in game.effects if fx.spec is g.CATACLYSM} - first
+        self.assertEqual(len(second), 6)
+        wait_until_ready(game)
+        self.assertTrue(game.enemies[3].hp < 1000)
+
     def test_every_weapon_can_clear_a_chamber(self):
         for weapon in g.WEAPONS:
             game = battle(seed=2)
@@ -1293,6 +1357,7 @@ class Input(unittest.TestCase):
     def test_number_keys_pick_weapons(self):
         h = InputHandler()
         self.assertEqual(h.feed(ord('3'), 0.0), [('weapon', 2)])
+        self.assertEqual(h.feed(ord('6'), 0.0), [('weapon', 5)])
 
     def test_letter_keys_do_not_aim(self):
         h = InputHandler()

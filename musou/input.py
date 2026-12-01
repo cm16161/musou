@@ -13,7 +13,7 @@ MOVE_KEYS = {'w': (0, -1), 'a': (-1, 0), 's': (0, 1), 'd': (1, 0)}
 AIM_KEYS = {curses.KEY_UP: (0, -1), curses.KEY_LEFT: (-1, 0),
             curses.KEY_DOWN: (0, 1), curses.KEY_RIGHT: (1, 0)}
 ACTIONS = {' ': 'light', 'h': 'heavy', 'm': 'musou', 'q': 'quit', 'r': 'restart'}
-WEAPON_KEYS = {'1': 0, '2': 1, '3': 2, '4': 3}
+WEAPON_KEYS = {str(n + 1): n for n in range(6)}
 
 HOLD_WINDOW = 0.14
 RUN_GAP = 0.8
