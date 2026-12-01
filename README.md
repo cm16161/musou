@@ -138,7 +138,7 @@ each light, and the HUD line `H >` shows which finisher H will do right now.
 | | Daggers | Magic |
 |---|---|---|
 | Lights | Twin Slash, Twin Slash, Cross Cut: short, quick arcs that each cut twice; you keep most of your speed while attacking. Too light to interrupt a Veteran | Firebolt, Firebolt, Fireball: piercing bolts, then a fireball that bursts about 6 cells ahead of you |
-| C1: H | Shadow Step: dash 8 forward, cutting everything along the way | Meteor: after a long wind-up (its landing zone is shown), a heavy blast 12 cells ahead |
+| C1: H | Ambush: blink behind the nearest enemy you are aiming at (within 12) and stab it in the back | Meteor: after a long wind-up (its landing zone is shown), a heavy blast 12 cells ahead |
 | C2: Space H | Blade Dance: 5 quick spinning cuts around you | Frost Nova: a burst around you that freezes Veterans (long stagger), though not the Commander |
 | C3: Space Space H | Fan of Knives: 7 knives in a cone | Chain Lightning: 3 bolts down a long, narrow line |
 | C4: Space x3, H | Eviscerate: 6 rapid stabs, then a hard-hitting slash | Blizzard: 6 pulses of frost on an area 10 cells ahead |
@@ -146,14 +146,52 @@ each light, and the HUD line `H >` shows which finisher H will do right now.
 
 The Sword and Axe clear crowds most easily. The Spear rewards lining enemies
 up. The Bow is weak up close, so keep moving: Backstep Shot (C2) helps you
-escape. The Daggers are the fastest and most mobile, but only their finishers
-deal with Veterans. Magic strikes at a distance: most spells land ahead of you
+escape. The Daggers are the fastest and most mobile, but their lights cannot
+interrupt a Veteran from the front.
+
+**Backstab (Daggers).** Enemies turn towards whoever they are fighting, but not
+instantly. A Dagger hit that lands in an enemy's back (within 60 degrees of
+directly behind) deals double damage and ignores Veteran armour, so any hit
+interrupts. A Commander takes the double damage but is still only staggered by
+Musou. Get behind enemies with Ambush (C1), by catching them while they fight
+your allies, or by passing them faster than they can turn. Fan of Knives
+counts by the knife's direction of flight. Magic strikes at a distance: most spells land ahead of you
 rather than around you, so keep the crowd at range and use Frost Nova (C2)
 when it closes in.
 
 You are invulnerable for the whole of a Musou. The Sword and Spear Musous go
 wherever you aim, so steer them into the crowd, and so does the Daggers'
 Shadow Storm. The Axe, Bow and Magic Musous cover every direction.
+
+## Boons and statuses
+
+Every mission opens with a choice of 3 boons, and each chamber you claim offers
+another (not repelling an assault, and not the final claim). The game and the
+mission timer pause while you choose; press 1-3. `--no-boons` turns this off.
+
+**Status boons** give one kind of attack a status. There are three slots,
+**Lights**, **Finishers** (C1-C4) and **Musou**, and a slot holds one status:
+taking another for a filled slot replaces it (the offer says so).
+
+| Status | Effect |
+|---|---|
+| Burn | 3 damage every 0.5s for 4s. When a burning enemy dies, everyone within 4 catches fire |
+| Chill | Each hit adds a stack (up to 3) for 3s; each stack slows movement, wind-ups and cooldowns by 20%. At 3 stacks the enemy freezes for 1.5s (a Commander is only slowed). A finisher or Musou hit on a chilled enemy **shatters** it: +50% of that hit's damage per stack, consuming the Chill |
+| Shock | Arcs jump from the enemy hit to the 2 nearest enemies within 6, for 12 damage each and a brief stagger. Each enemy sends out at most one set of arcs per attack, so tight formations conduct best |
+
+**Upgrades** are offered once you apply their status:
+
+| Boon | Needs | Effect |
+|---|---|---|
+| Wildfire | Burn | Burn lasts 6s and spreads to everyone within 6.5 |
+| Deep Freeze | Chill | Freezes at 2 stacks, for 2.5s |
+| Conductor | Shock | Arcs reach 4 enemies within 8 |
+| Thunderfrost (duo) | Chill + Shock | Shattering an enemy sends out shock arcs |
+| Overload (duo) | Burn + Shock | An arc that hits a burning enemy puts out the fire in a 20-damage explosion around it |
+
+When a duo is available it is always one of the three offered. The HUD's
+`Boon` line shows each slot's status (`L:Brn F:Chl M:---`) and the number of
+upgrades held.
 
 ## Enemies
 
@@ -198,6 +236,7 @@ python3 -m musou --board 3x2 --garrison 15 --time 5
 | `--time MINUTES` | none | Mission time limit. The HUD counts down (yellow under 1 minute, flashing red under 30s) and the mission fails at zero. Without a limit the HUD shows elapsed time. |
 | `--allies N` | `24` | Allied soldiers for the whole mission. |
 | `--captains N` | `4` | Allied captains for the whole mission. |
+| `--no-boons` | off | Play without boon choices. |
 | `--seed N` | random | Fixes the layout and spawns; restarting replays the same board. |
 
 Python 3.8+ with the standard library only. On Windows, first run `pip install windows-curses`.
@@ -240,6 +279,9 @@ makes movement feel smoother.
 | `{C}` magenta | Commander (inverted while winding up a slam) |
 | red `.` ring | Commander slam danger zone |
 | `E` / `V` yellow | Winding up an attack, so knock it away or step back |
+| enemy flickering yellow | Burning |
+| enemy cyan | Chilled (inverted cyan: frozen) |
+| `~` yellow | Shock arc |
 | `%` | Infantry tumbling from knockback |
 | `e` magenta | Infantry recovering from stagger |
 | `X` | Defeated |

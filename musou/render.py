@@ -2,6 +2,7 @@
 
 import curses
 import math
+import textwrap
 
 from .game import ASPECT, CAPTAIN, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
 
@@ -15,6 +16,8 @@ AIM_GLYPHS = {
     (0, -1): '|', (0, 1): '|', (1, 0): '-', (-1, 0): '-',
     (1, -1): '/', (-1, 1): '/', (1, 1): '\\', (-1, -1): '\\',
 }
+
+STATUS_SHORT = {'burn': 'Brn', 'chill': 'Chl', 'shock': 'Shk'}
 
 KIND_STYLES = {'light': 'light', 'heavy': 'heavy', 'musou': 'musou', 'enemy': 'hurt'}
 
@@ -112,9 +115,12 @@ class Renderer:
             self._effects(game)
             self._entities(game)
             self._projectiles(game)
+            self._arcs(game)
             self._floaters(game)
             self._hud(game, game.width + 3)
-            if game.state != 'playing' and game.end_delay <= 0:
+            if game.state == 'boon':
+                self._boon_menu(game)
+            elif game.state != 'playing' and game.end_delay <= 0:
                 self._overlay(game)
         self.scr.noutrefresh()
         curses.doupdate()
@@ -226,6 +232,13 @@ class Renderer:
                 glyph = '*' if head - along < 1.5 and progress < 0.5 else shaft
             self.put(row + 1, col + 1, glyph, style, curses.A_BOLD if progress < 0.5 else 0)
 
+    def _arcs(self, game):
+        for a in game.arcs:
+            steps = max(1, int(math.hypot(a.x2 - a.x1, (a.y2 - a.y1) / ASPECT)))
+            for i in range(steps + 1):
+                t = i / steps
+                self.cell(game, a.x1 + (a.x2 - a.x1) * t, a.y1 + (a.y2 - a.y1) * t, '~', 'light', curses.A_BOLD)
+
     def _projectiles(self, game):
         for arrow in game.projectiles:
             style = KIND_STYLES[arrow.strike.spec.kind]
@@ -269,6 +282,13 @@ class Renderer:
             else:
                 glyph, style = kind.glyph, 'veteran' if kind is VETERAN else 'enemy'
             extra = curses.A_REVERSE | curses.A_BOLD if e.flash > 0 else curses.A_BOLD if e.engaged else 0
+            if not e.tumbling and e.state != 'windup' and not e.flash:
+                if e.frozen > 0:
+                    style, extra = 'musou', curses.A_REVERSE
+                elif e.chill:
+                    style = 'aim'
+                elif e.burn > 0 and self.frame % 6 < 3:
+                    style = 'light'
             self.cell(game, e.x, e.y, glyph, style, extra)
 
         if boss:
@@ -405,6 +425,10 @@ class Renderer:
         line(f'Army  {game.reserve} allies  {game.captains_spare} captains spare'[:HUD_WIDTH],
              'kill' if game.reserve else 'hurt')
         y += 1
+        line('Boon  ' + ' '.join(f'{slot[0].upper()}:{STATUS_SHORT.get(getattr(game.boons.get(slot), "status", None), "---")}'
+                                 for slot in ('light', 'finisher', 'musou'))
+             + (f' +{len(game.upgrades)}' if game.upgrades else ''), 'musou' if game.boons else 'dim')
+        y += 1
 
         line('-- Map ' + '-' * (HUD_WIDTH - 8), 'dim')
         y += 1
@@ -482,6 +506,27 @@ class Renderer:
                 self.put(y + gy, x + gx * cell + 1, glyph, style, extra)
         return max(m.rows, len(legend))
 
+    def _boon_menu(self, game):
+        width = min(game.width, 56)
+        wrap = width - 9
+        lines = [('*** CHOOSE A BOON ***', 'title'), ('', 'info')]
+        for i, boon in enumerate(game.offer, start=1):
+            lines.append((f'{i}  {boon.name}', 'musou'))
+            lines += [(f'   {text}', 'info') for text in textwrap.wrap(boon.text, wrap)]
+            replaced = game.replaces(boon)
+            if replaced:
+                lines.append((f'   replaces {replaced.name}', 'hurt'))
+            lines.append(('', 'info'))
+        lines.append((f'Press 1-{len(game.offer)}', 'dim'))
+        top = max(1, (game.height + 2 - len(lines) - 2) // 2)
+        left = max(1, (game.width + 2 - width) // 2)
+        self.put(top, left, '+' + '-' * (width - 2) + '+', 'musou')
+        for i, (text, style) in enumerate(lines, start=1):
+            self.put(top + i, left, '|', 'musou')
+            self.put(top + i, left + 1, ' ' + text.ljust(width - 3), style, curses.A_BOLD if style != 'info' else 0)
+            self.put(top + i, left + width - 1, '|', 'musou')
+        self.put(top + len(lines) + 1, left, '+' + '-' * (width - 2) + '+', 'musou')
+
     def _overlay(self, game):
         s = game.stats
         minutes, seconds = divmod(int(game.time), 60)
@@ -510,6 +555,9 @@ class Renderer:
             f'Damage dealt    {s.damage_dealt:>6}',
             f'Damage taken    {s.damage_taken:>6}',
             f'Musou attacks   {s.musou_used:>6}',
+            f'Backstabs       {s.backstabs:>6}',
+            f'Shatters        {s.shatters:>6}',
+            f'Status kills    {s.status_kills:>6}',
             '',
             'R restart    Q quit',
         ]

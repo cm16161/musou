@@ -41,6 +41,10 @@ def run(scr, mission, seed):
             for action, value in handler.feed(key, now):
                 if action == 'quit':
                     return
+                if game.state == 'boon' and action != 'aim':
+                    if action == 'weapon':
+                        game.choose_boon(value)
+                    continue
                 if action == 'restart' and game.state != 'playing' and game.end_delay <= 0:
                     game = Game(*field_size(*scr.getmaxyx()), seed, mission)
                     handler = InputHandler()
@@ -83,11 +87,12 @@ def parse_args(argv=None):
                         help=f'allied soldiers for the whole mission; the dead are not replaced (default {ALLY_RESERVE})')
     parser.add_argument('--captains', type=int, default=CAPTAIN_RESERVE,
                         help=f'allied captains for the whole mission (default {CAPTAIN_RESERVE})')
+    parser.add_argument('--no-boons', action='store_true', help='play without boon choices')
     parser.add_argument('--seed', type=int, help='fix the layout and spawns; restarts replay the same board')
     args = parser.parse_args(argv)
     try:
         mission = Mission(*args.board, garrison=args.garrison, time_limit=args.time * 60, allies=args.allies,
-                          captains=args.captains)
+                          captains=args.captains, boons=not args.no_boons)
     except ValueError as e:
         parser.error(str(e))
     return mission, args.seed

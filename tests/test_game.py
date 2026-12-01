@@ -1096,7 +1096,220 @@ class Captains(unittest.TestCase):
         self.assertEqual(sum(a.kind is g.ALLY for a in game.allies), g.ALLY_SQUAD)
 
 
+def with_boons(game, *keys):
+    for key in keys:
+        boon = g.BOONS_BY_KEY[key]
+        if boon.slot:
+            game.boons[boon.slot] = boon
+        else:
+            game.upgrades.add(key)
+    return game
+
+
+class Boons(unittest.TestCase):
+    def boon_game(self, seed=1):
+        return Game(60, 24, seed=seed, mission=g.Mission(boons=True, layout=g.CLASSIC_LAYOUT))
+
+    def test_mission_opens_with_a_choice_of_three_status_boons(self):
+        game = self.boon_game()
+        self.assertEqual(game.state, 'boon')
+        self.assertEqual(len(game.offer), 3)
+        self.assertTrue(all(b.slot and b.status for b in game.offer))
+
+    def test_time_stands_still_while_choosing(self):
+        game = self.boon_game()
+        run(game, 2)
+        self.assertEqual(game.time, 0)
+
+    def test_choosing_fills_the_slot_and_resumes(self):
+        game = self.boon_game()
+        boon = game.offer[1]
+        game.choose_boon(1)
+        self.assertEqual(game.state, 'playing')
+        self.assertIs(game.boons[boon.slot], boon)
+
+    def test_claiming_a_chamber_offers_another_choice(self):
+        game = self.boon_game()
+        game.choose_boon(0)
+        game.player.invulnerable = 1e9
+        game.enter_room((1, 0))
+        game.support_timer = math.inf
+        kill_all(game)
+        self.assertEqual(game.state, 'boon')
+
+    def test_no_offer_after_repelling_an_assault(self):
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
+        claim(game, (2, 1))
+        game.enter_room((2, 1))
+        game.mission = g.Mission(boons=True, layout=g.CLASSIC_LAYOUT)
+        declare_assault(game)
+        run(game, g.ASSAULT_WARNING + 0.1)
+        kill_all(game)
+        self.assertEqual(game.stats.assaults_repelled, 1)
+        self.assertEqual(game.state, 'playing')
+
+    def test_upgrades_need_their_status_and_duos_lead_the_offer(self):
+        game = self.boon_game()
+        offered = {b.key for _ in range(30) for b in (game._offer_boons() or game.offer)}
+        self.assertFalse(offered & {'wildfire', 'deep-freeze', 'conductor', 'thunderfrost', 'overload'})
+        with_boons(game, 'chill-light', 'shock-finisher')
+        game._offer_boons()
+        self.assertEqual(game.offer[0].key, 'thunderfrost')
+
+    def test_a_new_status_for_a_filled_slot_replaces_it(self):
+        game = with_boons(self.boon_game(), 'burn-light')
+        game.offer = [g.BOONS_BY_KEY['shock-light']]
+        self.assertIs(game.replaces(game.offer[0]), g.BOONS_BY_KEY['burn-light'])
+        game.choose_boon(0)
+        self.assertEqual(game.statuses(), {'shock'})
+
+
+class Statuses(unittest.TestCase):
+    def test_burn_ticks_and_spreads_when_its_victim_dies(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (12, 0)]), 'burn-light')
+        target, bystander = game.enemies
+        game.request_attack('light')
+        self.assertGreater(target.burn, 0)
+        hp = target.hp
+        run(game, 1.0 + DT)
+        self.assertEqual(hp - target.hp, 2 * g.BURN_TICK_DAMAGE)
+        bystander.x = target.x + g.BURN_SPREAD - 1
+        target.hp = 1
+        run(game, g.BURN_TICK)
+        self.assertFalse(target.alive)
+        self.assertGreater(bystander.burn, 0)
+        self.assertEqual(game.stats.status_kills, 1)
+
+    def test_chill_stacks_freeze_and_shatter(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'chill-light')
+        e = game.enemies[0]
+        p = game.player
+        for stacks in range(1, 4):
+            wait_until_ready(game)
+            e.x, e.y, e.kbx, e.kby = p.x + 3, p.y, 0.0, 0.0
+            game.request_attack('light')
+            self.assertEqual(e.chill, stacks)
+        self.assertGreater(e.frozen, 0)
+        self.assertEqual(e.state, 'stagger')
+        wait_until_ready(game)
+        e.x, e.y, e.kbx, e.kby = p.x + 3, p.y, 0.0, 0.0
+        hp = e.hp
+        game.request_attack('heavy')
+        run(game, g.WHIRLWIND.startup + DT)
+        self.assertEqual(e.chill, 0)
+        self.assertEqual(hp - e.hp, round(g.WHIRLWIND.damage * (1 + g.SHATTER_BONUS * 3)))
+        self.assertEqual(game.stats.shatters, 1)
+
+    def test_deep_freeze_freezes_at_two_and_commanders_never_freeze(self):
+        game = with_boons(armed(g.SWORD, [(3, 0)]), 'chill-light', 'deep-freeze')
+        e = game.enemies[0]
+        boss = place(game, g.COMMANDER, 4, 2)
+        for _ in range(2):
+            game._apply_chill(e)
+            game._apply_chill(boss)
+            game._apply_chill(boss)
+        self.assertGreater(e.frozen, 0)
+        self.assertEqual(boss.frozen, 0)
+        self.assertEqual(boss.chill, g.DEEP_FREEZE_MAX - 1)
+
+    def test_chill_slows_movement(self):
+        game = arena([(20, 0), (20, 10)])
+        cold, warm = game.enemies
+        cold.chill, cold.chill_time = 2, 99
+        cold.squad = warm.squad = None
+        cold.speed = warm.speed = 5.0
+        start = [(e.x, e.y) for e in game.enemies]
+        run(game, 0.5)
+        moved = [math.hypot(e.x - x, e.y - y) for e, (x, y) in zip(game.enemies, start)]
+        self.assertLess(moved[0], moved[1] * 0.75)
+
+    def test_shock_arcs_to_the_two_nearest_in_range_once_per_attack(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (5, 3), (6, -3), (7, 0), (3 + g.SHOCK_RANGE + 3, 0)]), 'shock-light')
+        game.request_attack('light')
+        self.assertEqual(len(game.arcs), g.SHOCK_JUMPS * 2)
+        far = game.enemies[4]
+        self.assertEqual(far.hp, 1000)
+
+    def test_conductor_reaches_more_foes(self):
+        game = with_boons(armed(g.SPEAR, [(3, 0)] + [(3 + i, 4) for i in range(5)]), 'shock-light', 'conductor')
+        source = game.enemies[0]
+        game._shock_from(source, g.Strike(g.THRUST))
+        self.assertEqual(len(game.arcs), g.CONDUCTOR_JUMPS)
+
+    def test_overload_explodes_burning_foes_hit_by_an_arc(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (6, 0), (8, 2)]), 'shock-light', 'overload')
+        source, burning, bystander = game.enemies
+        burning.burn = 3.0
+        game._shock_from(source, g.Strike(g.LIGHT_1))
+        self.assertEqual(burning.burn, 0)
+        self.assertEqual(bystander.hp, 1000 - g.SHOCK_DAMAGE - g.OVERLOAD_DAMAGE)
+
+    def test_thunderfrost_shatters_send_out_an_arc(self):
+        game = with_boons(armed(g.SWORD, [(3, 0), (6, 0)]), 'chill-light', 'thunderfrost')
+        game.enemies[0].chill, game.enemies[0].chill_time = 1, 99
+        game.request_attack('heavy')
+        run(game, g.HEAVY.startup + DT)
+        self.assertTrue(game.arcs)
+
+
+class Backstab(unittest.TestCase):
+    def test_enemies_turn_gradually(self):
+        game = arena([(5, 0)])
+        e = game.enemies[0]
+        e.facing = (1.0, 0.0)
+        run(game, 0.1)
+        self.assertGreater(e.facing[0], 0.5)
+        run(game, 1.0)
+        self.assertLess(e.facing[0], -0.9)
+
+    def test_dagger_hits_from_behind_deal_double_and_pierce_armour(self):
+        game = arena([])
+        game.select_weapon(g.WEAPONS.index(g.DAGGERS))
+        v = place(game, g.VETERAN, 3, 0)
+        v.facing = (1.0, 0.0)
+        v.state, v.windup = 'windup', 0.5
+        game.request_attack('light')
+        self.assertEqual(v.max_hp - v.hp, g.TWIN_SLASH.damage * g.BACKSTAB_DAMAGE)
+        self.assertEqual(v.state, 'stagger')
+        self.assertEqual(game.stats.backstabs, 1)
+
+    def test_no_backstab_from_the_front_or_with_other_weapons(self):
+        for weapon, facing in ((g.DAGGERS, (-1.0, 0.0)), (g.SWORD, (1.0, 0.0))):
+            game = armed(weapon, [(3, 0)])
+            game.enemies[0].facing = facing
+            game.request_attack('light')
+            self.assertEqual(game.stats.backstabs, 0)
+
+    def test_ambush_blinks_behind_the_target_and_stabs_its_back(self):
+        game = armed(g.DAGGERS, [(10, 0), (-6, 0)])
+        target = game.enemies[0]
+        target.facing = (-1.0, 0.0)
+        p = game.player
+        game.request_attack('heavy')
+        run(game, g.AMBUSH.startup + DT)
+        self.assertGreater(p.x, target.x)
+        self.assertEqual(target.hp, 1000 - g.AMBUSH.damage * g.BACKSTAB_DAMAGE)
+        self.assertEqual(game.enemies[1].hp, 1000)
+
+    def test_commander_takes_backstab_damage_but_is_not_staggered(self):
+        game = arena([])
+        game.select_weapon(g.WEAPONS.index(g.DAGGERS))
+        boss = place(game, g.COMMANDER, 3, 0)
+        boss.facing = (1.0, 0.0)
+        game.request_attack('light')
+        self.assertEqual(boss.max_hp - boss.hp, g.TWIN_SLASH.damage * g.BACKSTAB_DAMAGE)
+        self.assertNotEqual(boss.state, 'stagger')
+
+
 class Weapons(unittest.TestCase):
+    def test_finales_strike_with_their_own_power(self):
+        game = armed(g.SWORD, [(25, 10)])
+        game.player.meter = 100
+        game.request_attack('musou')
+        wait_until_ready(game)
+        e = game.enemies[0]
+        self.assertEqual(1000 - e.hp, g.FINAL_CUT.damage)
+
     def test_switching_waits_for_attack_to_finish(self):
         game = arena([(30, 0)])
         game.request_attack('heavy')

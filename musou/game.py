@@ -102,6 +102,30 @@ ASSAULT_TEMPO_MIN = 0.5
 TOWER_WARNING_BONUS = 10.0
 ASSAULT_SIZE = 18
 KEEP_COMMANDER_DAMAGE = 1.5
+BURN_TICK = 0.5
+BURN_TICK_DAMAGE = 3
+BURN_TIME = 4.0
+BURN_SPREAD = 4.0        # a burning soldier that dies sets alight everyone this close
+WILDFIRE_TIME = 6.0
+WILDFIRE_SPREAD = 6.5
+CHILL_TIME = 3.0
+CHILL_SLOW = 0.2         # per stack, on movement, attack wind-up and cooldown
+CHILL_MAX = 3            # stacks; reaching this freezes the target
+FREEZE_TIME = 1.5
+DEEP_FREEZE_MAX = 2
+DEEP_FREEZE_TIME = 2.5
+SHATTER_BONUS = 0.5      # finishers and Musou deal this much extra per Chill stack, consuming the Chill
+SHOCK_DAMAGE = 12
+SHOCK_JUMPS = 2
+SHOCK_RANGE = 6.0
+CONDUCTOR_JUMPS = 4
+CONDUCTOR_RANGE = 8.0
+OVERLOAD_DAMAGE = 20
+OVERLOAD_RADIUS = 4.0
+ARC_TIME = 0.2
+ENEMY_TURN_RATE = 4.0    # radians per second; slow enough that a dash past a soldier leaves its back open
+BACKSTAB_COS = 0.5       # a hit lands from behind within 60 degrees of the target's back
+BACKSTAB_DAMAGE = 2.0
 DOOR_HALF_WIDTH = 2    # doorway spans 2*N+1 cells in the top and bottom walls
 DOOR_HALF_HEIGHT = 1   # and 2*N+1 rows in the side walls
 DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
@@ -132,6 +156,7 @@ class AttackSpec:
     rays: int = 1         # lines/arcs struck in this many evenly spaced directions at once
     spin: float = 0.0     # degrees each repeat of a volley (or of a multi-ray strike) is rotated by
     offset: float = 0.0   # circles land this far along each ray instead of around the player (spells)
+    blink: float = 0.0    # teleports behind the nearest enemy within this range of the aim before striking
     arrows: int = 0
     spread: float = 0.0   # degrees either side of the aim; 360 fires a full ring
     pierce: bool = False
@@ -210,8 +235,8 @@ TWIN_SLASH = AttackSpec('Twin Slash', 'arc', 5.5, 60, 8, 1.5, 0.3, 0.0, 0.10, 0.
                         repeat=2, interval=0.06)
 CROSS_CUT = AttackSpec('Cross Cut', 'arc', 6.0, 90, 10, 4.0, 0.45, 0.0, 0.18, 0.55, 0.8, 0.15, 0.03,
                        repeat=2, interval=0.07)
-SHADOW_STEP = AttackSpec('Shadow Step', 'line', 9.0, 0, 28, 6.0, 0.9, 0.05, 0.30, 1.0, 0.0, 0.2, 0.06,
-                         kind='heavy', width=2.0, dash=8.0)
+AMBUSH = AttackSpec('Ambush', 'arc', 4.5, 50, 30, 5.0, 1.0, 0.08, 0.30, 1.0, 0.0, 0.2, 0.08,
+                    kind='heavy', blink=12.0)
 BLADE_DANCE = AttackSpec('Blade Dance', 'circle', 6.5, 180, 9, 1.0, 0.6, 0.05, 0.35, 0.5, 0.7, 0.12, 0.02,
                          kind='heavy', repeat=5, interval=0.08)
 FAN_OF_KNIVES = AttackSpec('Fan of Knives', 'arrow', 20.0, 0, 18, 3.0, 0.6, 0.1, 0.35, 0.6, 0.3, 0.0, 0.03,
@@ -246,11 +271,43 @@ SPEAR = Weapon('Spear', (THRUST, THRUST, LUNGE), (SKEWER, SPEAR_SWEEP, FLURRY, P
 AXE = Weapon('Axe', (CHOP, CLEAVE, OVERHEAD), (EARTHSHAKER, CYCLONE, AXE_THROW, FISSURE), EARTHSPLITTER)
 BOW = Weapon('Bow', (SHOT, SHOT, SPREAD), (POWER_SHOT, BACKSTEP_SHOT, RAPID_FIRE, SCATTER_VOLLEY), ARROW_STORM)
 DAGGERS = Weapon('Daggers', (TWIN_SLASH, TWIN_SLASH, CROSS_CUT),
-                 (SHADOW_STEP, BLADE_DANCE, FAN_OF_KNIVES, EVISCERATE), SHADOW_STORM)
+                 (AMBUSH, BLADE_DANCE, FAN_OF_KNIVES, EVISCERATE), SHADOW_STORM)
 MAGIC = Weapon('Magic', (FIREBOLT, FIREBOLT, FIREBALL), (METEOR, FROST_NOVA, CHAIN_LIGHTNING, BLIZZARD), CATACLYSM)
 WEAPONS = (SWORD, SPEAR, AXE, BOW, DAGGERS, MAGIC)
+BACKSTABBERS = {spec for top in DAGGERS.lights + DAGGERS.finishers + (DAGGERS.musou,)
+                for spec in (top, top.finale) if spec}
+
+
+@dataclass(frozen=True)
+class Boon:
+    key: str
+    name: str
+    text: str
+    slot: str = None        # light | finisher | musou for status boons; None for upgrades and duos
+    status: str = None
+    requires: tuple = ()    # statuses you must already apply for it to be offered
+
+
+STATUSES = ('burn', 'chill', 'shock')
+STATUS_NAMES = {'burn': 'Burn', 'chill': 'Chill', 'shock': 'Shock'}
+SLOT_NAMES = {'light': 'Lights', 'finisher': 'Finishers', 'musou': 'Musou'}
+STATUS_TEXT = {'burn': 'burn (damage over time, spreads on death)',
+               'chill': 'chill (slows; 3 stacks freeze; finishers shatter)',
+               'shock': 'shock (arcs to 2 nearby foes)'}
+BOONS = tuple(Boon(f'{status}-{slot}', f'{STATUS_NAMES[status]} {SLOT_NAMES[slot]}',
+                   f'{SLOT_NAMES[slot]} {STATUS_TEXT[status]}', slot, status)
+              for slot in SLOT_NAMES for status in STATUSES) + (
+    Boon('wildfire', 'Wildfire', 'Burn lasts longer and spreads farther', requires=('burn',)),
+    Boon('deep-freeze', 'Deep Freeze', 'Chill freezes at 2 stacks, for longer', requires=('chill',)),
+    Boon('conductor', 'Conductor', 'Shock arcs to 4 foes, farther away', requires=('shock',)),
+    Boon('thunderfrost', 'Thunderfrost', 'DUO: shattering a foe sends out a shock arc', requires=('chill', 'shock')),
+    Boon('overload', 'Overload', 'DUO: shock arcs explode on burning foes', requires=('burn', 'shock')),
+)
+BOONS_BY_KEY = {b.key: b for b in BOONS}
+BOON_CHOICES = 3
 
 COMMANDER_SLAM = AttackSpec('Slam', 'circle', 8.0, 180, 14, 0, 0, 0, 0, 0, 0, 0.35, 0, kind='enemy')
+OVERLOAD_FX = AttackSpec('Overload', 'circle', OVERLOAD_RADIUS, 180, 0, 0, 0, 0, 0, 0, 0, 0.3, 0, kind='heavy')
 
 
 @dataclass(frozen=True)
@@ -330,6 +387,14 @@ def cell_center(x, y):
     return int(x) + 0.5, (int(y / ASPECT) + 0.5) * ASPECT
 
 
+def turn_towards(facing, goal, max_turn):
+    """Rotates unit vector `facing` towards `goal` by at most `max_turn` radians."""
+    current = math.atan2(facing[1], facing[0])
+    diff = (math.atan2(goal[1], goal[0]) - current + math.pi) % (2 * math.pi) - math.pi
+    angle = current + max(-max_turn, min(max_turn, diff))
+    return math.cos(angle), math.sin(angle)
+
+
 def normalize(x, y):
     d = math.hypot(x, y)
     return (x / d, y / d) if d > 1e-9 else (0.0, 0.0)
@@ -385,6 +450,12 @@ class Enemy:
         self.engaged = False
         self.engaged_for = 0.0
         self.returning = False
+        self.facing = (-1.0, 0.0)
+        self.burn = 0.0
+        self.burn_tick = 0.0
+        self.chill = 0
+        self.chill_time = 0.0
+        self.frozen = 0.0
 
     @property
     def tumbling(self):
@@ -426,6 +497,7 @@ class Mission:
     time_limit: float = 0.0       # seconds; 0 leaves the mission untimed
     allies: int = ALLY_RESERVE
     captains: int = CAPTAIN_RESERVE
+    boons: bool = False           # offer a choice of boons at the start and after every claim
     layout: tuple = None          # ((pos, perk), ...) for every chamber; None draws a new one each run
 
     def __post_init__(self):
@@ -499,6 +571,18 @@ class Strike:
     meter: float = 0.0
     armored: bool = False
     killed: dict = field(default_factory=dict)
+    backstabs: int = 0
+    shattered: int = 0
+    shocked: set = field(default_factory=set)   # each foe sends out at most one arc per attack
+
+
+@dataclass
+class Arc:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    t: float = 0.0
 
 
 @dataclass(eq=False)
@@ -547,6 +631,9 @@ class Stats:
     damage_taken: int = 0
     attacks: int = 0
     musou_used: int = 0
+    backstabs: int = 0
+    shatters: int = 0
+    status_kills: int = 0
 
 
 class Game:
@@ -572,6 +659,10 @@ class Game:
         self.log = deque(maxlen=5)
         self.stats = Stats()
         self.state = 'playing'
+        self.boons = {}           # slot -> status Boon
+        self.upgrades = set()     # keys of upgrade and duo boons held
+        self.offer = []
+        self.arcs = []
         self.end_delay = END_SCREEN_DELAY
         self.time = 0.0
         self.hitstop = 0.0
@@ -592,6 +683,8 @@ class Game:
             minutes, seconds = divmod(int(self.mission.time_limit), 60)
             self.add_log(f'You have {minutes}:{seconds:02d}', 'hurt')
         self.add_log('Walk through a doorway to attack', 'dim')
+        if self.mission.boons:
+            self._offer_boons()
 
     def _build_rooms(self):
         m = self.mission
@@ -722,6 +815,7 @@ class Game:
         for arrow in list(self.projectiles):
             self._end_projectile(arrow)
         self.floaters = []
+        self.arcs = []
         self.reinforce_points = []
         self.buffered = None
         self.allies = []
@@ -827,6 +921,45 @@ class Game:
         if all(r.claimed for r in self.rooms.values()):
             self.state = 'victory'
             self.add_log('Every chamber is yours!', 'musou')
+        elif self.mission.boons and banner == 'CHAMBER CLAIMED!':
+            self._offer_boons()
+
+    # ---------------------------------------------------------------- boons
+
+    def statuses(self):
+        return {b.status for b in self.boons.values()}
+
+    def has(self, key):
+        return key in self.upgrades
+
+    def _offer_boons(self):
+        """Pause and offer a choice of boons; duos come first when one is available."""
+        owned = self.statuses()
+        held = set(self.boons.values())
+        pool = [b for b in BOONS if b not in held and b.key not in self.upgrades and set(b.requires) <= owned]
+        duos = [b for b in pool if len(b.requires) > 1]
+        offer = self.rng.sample(duos, min(1, len(duos)))
+        rest = [b for b in pool if b not in offer]
+        offer += self.rng.sample(rest, min(BOON_CHOICES - len(offer), len(rest)))
+        if offer:
+            self.offer = offer
+            self.state = 'boon'
+
+    def replaces(self, boon):
+        """The boon that taking `boon` would replace, if any."""
+        return self.boons.get(boon.slot) if boon.slot else None
+
+    def choose_boon(self, index):
+        if self.state != 'boon' or not 0 <= index < len(self.offer):
+            return
+        boon = self.offer[index]
+        if boon.slot:
+            self.boons[boon.slot] = boon
+        else:
+            self.upgrades.add(boon.key)
+        self.offer = []
+        self.state = 'playing'
+        self.add_log(f'Boon: {boon.name}', 'musou')
 
     def _spawn_garrison(self):
         """The room's soldiers plus its Commander, placed on the far side from the player."""
@@ -1185,6 +1318,13 @@ class Game:
         strike.phase += 1
         p.repeats_left -= 1
         p.repeat_timer = attack.interval
+        base = p.aim
+        if spec.blink:
+            target = self._ambush_target(spec.blink)
+            if target:
+                gap = target.kind.radius + 1.5
+                p.x, p.y = self.clamp(target.x - target.facing[0] * gap, target.y - target.facing[1] * gap)
+                base = target.facing
         # Lines start from the player's cell centre so a horizontal thrust stays on one row.
         # A dashing line hits everything along the path from where the dash started.
         ox, oy = cell_center(p.x, p.y) if spec.shape == 'line' else (p.x, p.y)
@@ -1202,7 +1342,7 @@ class Game:
             self._phase_done(strike)
             return
 
-        aims = [rotate(p.aim, 360 * i / spec.rays + spec.spin * (strike.phase - 1)) for i in range(spec.rays)]
+        aims = [rotate(base, 360 * i / spec.rays + spec.spin * (strike.phase - 1)) for i in range(spec.rays)]
         centres = [(ox + a[0] * spec.offset, oy + a[1] * spec.offset) for a in aims]
         for e in self.enemies:
             if not e.alive:
@@ -1221,7 +1361,7 @@ class Game:
                 direction = aim
             else:
                 direction = radial
-            self._hit(strike, e, direction)
+            self._hit(strike, e, direction, spec)
 
         stage = p.combo_stage if spec.kind == 'light' else strike.phase
         for aim, (cx, cy) in zip(aims, centres):
@@ -1247,24 +1387,60 @@ class Game:
         for a in angles:
             self.projectiles.append(Projectile(strike, x, y, math.cos(a), math.sin(a)))
 
-    def _hit(self, strike, e, direction):
-        spec, s = strike.spec, self.stats
+    def _ambush_target(self, reach):
+        p = self.player
+        best = None
+        for e in self.alive_enemies():
+            dx, dy = e.x - p.x, e.y - p.y
+            dist = math.hypot(dx, dy)
+            if 0 < dist <= reach and (dx * p.aim[0] + dy * p.aim[1]) / dist >= 0.5:
+                if best is None or dist < best[0]:
+                    best = (dist, e)
+        return best and best[1]
+
+    @staticmethod
+    def _from_behind(e, direction):
+        """`direction` is the way the blow travels; it lands in the back if that is the way the target faces."""
+        return e.facing[0] * direction[0] + e.facing[1] * direction[1] > BACKSTAB_COS
+
+    def _slot_status(self, spec):
+        boon = self.boons.get({'light': 'light', 'heavy': 'finisher', 'musou': 'musou'}.get(spec.kind))
+        return boon and boon.status
+
+    def _hit(self, strike, e, direction, spec=None):
+        spec, s, p = spec or strike.spec, self.stats, self.player
         damage = spec.damage
+        backstab = False
+        if spec in BACKSTABBERS:
+            blow = direction if spec.shape == 'arrow' else normalize(e.x - p.x, e.y - p.y)
+            backstab = self._from_behind(e, blow)
+        if backstab:
+            damage *= BACKSTAB_DAMAGE
+            strike.backstabs += 1
+            s.backstabs += 1
+        shattered = spec.kind in ('heavy', 'musou') and e.chill > 0
+        if shattered:
+            damage += spec.damage * SHATTER_BONUS * e.chill
+            e.chill, e.chill_time, e.frozen = 0, 0.0, 0.0
+            strike.shattered += 1
+            s.shatters += 1
         if e.kind is COMMANDER and self._near(self.room, 'keep'):
-            damage = round(damage * KEEP_COMMANDER_DAMAGE)
+            damage *= KEEP_COMMANDER_DAMAGE
+        damage = round(damage)
         dealt = min(damage, e.hp)
         strike.damage += dealt
         strike.hits += 1
         s.damage_dealt += dealt
         s.hits += 1
         e.hp -= damage
-        armoured = not (e.kind is VETERAN and self._near(self.room, 'armory'))
+        armoured = not (e.kind is VETERAN and self._near(self.room, 'armory')) and not (backstab and e.kind is not COMMANDER)
         if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger, armoured):
             strike.armored = True
         e.flash = 0.15
         strike.meter += spec.meter_per_hit
         if strike.hits == 1:
             self.hitstop = max(self.hitstop, spec.hitstop)
+        status = self._slot_status(spec)
         if e.hp <= 0:
             e.alive = False
             e.corpse = CORPSE_TIME
@@ -1273,6 +1449,93 @@ class Game:
             s.defeated += 1
             s.veterans += e.kind is VETERAN
             s.commanders += e.kind is COMMANDER
+            if e.burn > 0:
+                self._spread_burn(e)
+        elif status == 'burn':
+            e.burn = self._burn_time()
+        elif status == 'chill':
+            self._apply_chill(e)
+        if status == 'shock' or (shattered and self.has('thunderfrost')):
+            self._shock_from(e, strike)
+
+    # -------------------------------------------------------------- statuses
+
+    def _burn_time(self):
+        return WILDFIRE_TIME if self.has('wildfire') else BURN_TIME
+
+    def _spread_burn(self, source):
+        radius = WILDFIRE_SPREAD if self.has('wildfire') else BURN_SPREAD
+        for o in self.alive_enemies():
+            if o is not source and math.hypot(o.x - source.x, o.y - source.y) <= radius:
+                o.burn = max(o.burn, self._burn_time())
+
+    def _apply_chill(self, e):
+        freeze_at = DEEP_FREEZE_MAX if self.has('deep-freeze') else CHILL_MAX
+        cap = freeze_at - 1 if e.kind is COMMANDER else freeze_at
+        e.chill = min(e.chill + 1, cap)
+        e.chill_time = CHILL_TIME
+        if e.chill >= freeze_at:
+            e.frozen = DEEP_FREEZE_TIME if self.has('deep-freeze') else FREEZE_TIME
+            e.state = 'stagger'
+            e.stagger = max(e.stagger, e.frozen)
+
+    def _shock_from(self, source, strike):
+        if source in strike.shocked:
+            return
+        strike.shocked.add(source)
+        conductor = self.has('conductor')
+        reach = CONDUCTOR_RANGE if conductor else SHOCK_RANGE
+        near = sorted((math.hypot(o.x - source.x, o.y - source.y), i, o) for i, o in enumerate(self.alive_enemies())
+                      if o is not source)
+        for dist, _, o in near[:CONDUCTOR_JUMPS if conductor else SHOCK_JUMPS]:
+            if dist > reach:
+                break
+            self.arcs.append(Arc(source.x, source.y, o.x, o.y))
+            burning = o.burn > 0
+            o.knock(normalize(o.x - source.x, o.y - source.y), 0.0, 0.3)
+            self._status_damage(o, SHOCK_DAMAGE)
+            if burning and self.has('overload'):
+                o.burn = 0.0
+                self.effects.append(Effect(OVERLOAD_FX, o.x, o.y, (1.0, 0.0)))
+                for n in self.alive_enemies():
+                    if math.hypot(n.x - o.x, n.y - o.y) <= OVERLOAD_RADIUS:
+                        self._status_damage(n, OVERLOAD_DAMAGE)
+
+    def _status_damage(self, e, amount):
+        if not e.alive:
+            return
+        self.stats.damage_dealt += min(amount, e.hp)
+        e.hp -= amount
+        e.flash = max(e.flash, 0.1)
+        if e.hp <= 0:
+            s, p = self.stats, self.player
+            e.alive = False
+            e.corpse = CORPSE_TIME
+            s.defeated += 1
+            s.status_kills += 1
+            s.veterans += e.kind is VETERAN
+            s.commanders += e.kind is COMMANDER
+            p.meter = min(100.0, p.meter + e.kind.meter_on_kill)
+            if e.kind is COMMANDER:
+                self.add_log('COMMANDER DEFEATED!', 'musou')
+                self.floaters.append(Floater('COMMANDER DOWN!', p.x, p.y - ASPECT * 3, 'musou', 1.8))
+            if e.burn > 0:
+                self._spread_burn(e)
+
+    def _tick_status(self, e, dt):
+        if e.burn > 0:
+            e.burn -= dt
+            e.burn_tick += dt
+            while e.burn_tick >= BURN_TICK and e.alive:
+                e.burn_tick -= BURN_TICK
+                self._status_damage(e, BURN_TICK_DAMAGE)
+            if e.burn <= 0:
+                e.burn = e.burn_tick = 0.0
+        if e.chill:
+            e.chill_time -= dt
+            if e.chill_time <= 0:
+                e.chill = 0
+        e.frozen = max(0.0, e.frozen - dt)
 
     def _resolve(self, strike):
         p, spec = self.player, strike.spec
@@ -1300,6 +1563,10 @@ class Game:
             self.add_log(f'{spec.name}: miss', 'dim')
         if armored:
             self.floaters.append(Floater('ARMOR', p.x, p.y + ASPECT * 2.5, 'dim', 0.5))
+        if strike.backstabs:
+            self.floaters.append(Floater('BACKSTAB!', p.x, p.y - ASPECT * 2.5, 'heavy', 1.0))
+        if strike.shattered:
+            self.floaters.append(Floater('SHATTER!', p.x, p.y + ASPECT * 2.5, 'musou', 1.0))
         if kills:
             parts = [f'{n} {name}' + ('s' if n > 1 and name != 'infantry' else '')
                      for name, n in killed.items() if name != 'commander']
@@ -1353,6 +1620,8 @@ class Game:
 
     def update(self, dt):
         self._update_effects(dt)
+        if self.state == 'boon':
+            return
         if self.state != 'playing':
             self._update_knockback_only(dt)
             return
@@ -1378,7 +1647,7 @@ class Game:
             self._claim_room()
 
     def _update_effects(self, dt):
-        if self.state != 'playing':
+        if self.state not in ('playing', 'boon'):
             self.end_delay = max(0.0, self.end_delay - dt)
         self.flash = max(0.0, self.flash - dt)
         for e in self.effects:
@@ -1387,6 +1656,9 @@ class Game:
         for f in self.floaters:
             f.t += dt
         self.floaters = [f for f in self.floaters if f.t < f.duration]
+        for a in self.arcs:
+            a.t += dt
+        self.arcs = [a for a in self.arcs if a.t < ARC_TIME]
 
     def _update_player(self, dt):
         p = self.player
@@ -1607,9 +1879,13 @@ class Game:
             if not e.alive:
                 e.corpse = max(0.0, e.corpse - dt)
                 continue
+            self._tick_status(e, dt)
+            if not e.alive:
+                continue
 
             kind = e.kind
-            e.cooldown -= dt
+            slow = 1.0 - CHILL_SLOW * e.chill
+            e.cooldown -= dt * slow
             if e.state != 'windup' or e.target is None:
                 e.target = self._enemy_target(e, allies)
             target = e.target
@@ -1618,6 +1894,8 @@ class Game:
             ux, uy = dx / dist, dy / dist
             vx = vy = 0.0
             seek = 0.0
+            if e.state != 'stagger':
+                e.facing = turn_towards(e.facing, (ux, uy), ENEMY_TURN_RATE * dt)
 
             if e.state == 'stagger':
                 e.stagger -= dt
@@ -1625,7 +1903,7 @@ class Game:
                     e.state = 'chase'
                     e.cooldown = max(e.cooldown, 0.4)
             elif e.state == 'windup':
-                e.windup -= dt
+                e.windup -= dt * slow
                 if e.windup <= 0:
                     if dist <= kind.hit_range:
                         if target is p:
@@ -1704,7 +1982,7 @@ class Game:
             limit = e.speed * 1.6
             if speed > limit:
                 vx, vy = vx / speed * limit, vy / speed * limit
-            e.x, e.y = self.clamp(e.x + vx * dt, e.y + vy * dt)
+            e.x, e.y = self.clamp(e.x + vx * dt * slow, e.y + vy * dt * slow)
         self._resolve_overlaps(bodies)
 
     def _update_allies(self, dt):
