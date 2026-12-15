@@ -1,0 +1,27 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="Musou"
+config/description="A one-warrior-against-a-fortress action roguelite. Godot port of the terminal prototype."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

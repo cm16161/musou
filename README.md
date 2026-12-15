@@ -3,6 +3,36 @@
 A terminal top-down action sandbox: one powerful warrior storming a fortress
 of chambers, each held by a garrison and its Commander.
 
+## Godot build
+
+`godot/` is a Godot 4.4 port of the whole prototype (run map, missions,
+weapons, boons, allies, counterattacks) with pixel-art sprites in place of
+glyphs. The rules below apply to both builds.
+
+```
+godot --path godot                                   # a run
+godot --path godot -- --single --board 3x2 --time 5  # one mission; same options as below
+godot --headless --path godot --script res://tests/test_sim.gd   # simulation checks
+```
+
+Open `godot/project.godot` in the editor once first, so it imports the sprites.
+
+What differs from the terminal build:
+
+- Keys are read as held, so movement is smooth and diagonals work by holding
+  two keys (movement and aim alike). Esc quits; Q no longer does.
+- Map nodes and reward cards can also be chosen with a mouse click.
+- The simulation runs at 60 ticks a second instead of 30.
+
+Layout:
+
+- `godot/scripts/defs.gd`: tuning constants, attacks, weapons, boons, enemy types.
+- `godot/scripts/game.gd`: the mission simulation (port of `musou/game.py`).
+- `godot/scripts/run.gd`: the run map and rewards (port of `musou/run.py`).
+- `godot/scripts/main.gd`: input, field and HUD drawing, menus.
+- `godot/tools/make_sprites.py`: draws every sprite from a text grid into
+  `godot/assets/sprites/` (`python3 godot/tools/make_sprites.py`, needs Pillow).
+
 ## The run
 
 `python3 -m musou` starts a run: a Slay the Spire style road of missions from
