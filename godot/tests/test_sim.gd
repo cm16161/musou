@@ -71,7 +71,7 @@ func test_run_map() -> void:
 	for s in 20:
 		var run := Run.new(s)
 		var floors: Array = run.floors
-		var ok := floors.size() == Run.FLOORS and floors[-1].size() == 1 and floors[-1][0].kind == Run.BOSS
+		var ok: bool = floors.size() == Run.FLOORS and floors[-1].size() == 1 and floors[-1][0].kind == Run.BOSS
 		var reachable := {}
 		for n in floors[0]:
 			reachable[n] = true

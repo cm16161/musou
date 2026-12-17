@@ -572,7 +572,7 @@ func enter_room(pos: Vector2i, via := '') -> void:
 
 func _leave_room() -> void:
 	var r := room
-	for e in enemies.filter(func(e): return e.alive and e.fleeing != ''):
+	for e in enemies.filter(func(o): return o.alive and o.fleeing != ''):
 		_escape(e)
 	for a in allies:
 		if a.alive and a != r.captain:
@@ -2034,7 +2034,7 @@ func _update_enemies(dt: float) -> void:
 					e.engaged = false
 					e.returning = true
 		elif e.fleeing != '':
-			var exit_v := door_point(e.fleeing, 0.5) - e.pos
+			var exit_v: Vector2 = door_point(e.fleeing, 0.5) - e.pos
 			if exit_v.length() <= Defs.FLEE_EXIT:
 				_escape(e)
 				continue
