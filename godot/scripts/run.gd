@@ -33,6 +33,9 @@ const BATTLE_TIME := 300.0
 const ELITE_TIME := 360.0
 const BOSS_TIME := 720.0
 
+# Nemeses each kind of fight can field, drawn from those still at large.
+const NEMESIS_SLOTS := {BATTLE: 1, ELITE: 2, BOSS: 2}
+
 const REST_HEAL := 40
 const RECRUIT_ALLIES := 8
 const ELITE_CAPTAINS := 1
@@ -131,6 +134,8 @@ var upgrades := {}
 var allies := Defs.ALLY_RESERVE
 var captains := Defs.CAPTAIN_RESERVE
 var stats := RunStats.new()
+var usage := {}                # damage dealt with each weapon over the run, which nemeses learn to counter
+var nemeses: Array = []        # Defs.Nemesis records of Commanders that fled and are still at large
 var outcome := ''              # 'won' or 'lost' once the run is over
 var lost_to: MapNode = null
 var offer: Array = []
@@ -230,7 +235,10 @@ func start() -> Game:
 	var m := node.mission(board_override, garrison_override)
 	m.allies = allies
 	m.captains = captains
+	var slots := mini(NEMESIS_SLOTS.get(node.kind, 0), nemeses.size())
+	m.nemeses = rng.sample(nemeses, slots) if slots else []
 	var game := Game.new(node.seed_value, m)
+	game.usage = usage.duplicate()
 	game.player.hp = hp
 	game.boons = boons.duplicate()
 	game.upgrades = upgrades.duplicate()
@@ -245,6 +253,7 @@ func finish(game: Game) -> void:
 	stats.time += game.time
 	stats.defeated += game.stats.defeated
 	stats.damage_taken += game.stats.damage_taken
+	usage = game.usage.duplicate()
 	if game.state != 'victory':
 		lost_to = n
 		outcome = 'lost'
@@ -254,12 +263,25 @@ func finish(game: Game) -> void:
 	captains = game.captains_spare + game.rooms.values().filter(
 			func(r): return r.captain and r.captain.alive).size()
 	node = null
+	_update_nemeses(game)
 	if n.kind == BOSS:
 		outcome = 'won'
 		return
 	if n.kind == ELITE:
 		captains += ELITE_CAPTAINS
 	_offer_boons('%s won: choose a boon' % n.name(), n.reward)
+
+
+func _update_nemeses(game: Game) -> void:
+	nemeses = nemeses.filter(func(n): return not (n in game.slain))
+	for n in game.escaped:
+		if n in nemeses:
+			continue
+		var taken_names := nemeses.map(func(o): return o.name)
+		if n.name in taken_names:
+			var free := Defs.NEMESIS_NAMES.filter(func(nm): return not (nm in taken_names))
+			n.name = rng.choice(free if not free.is_empty() else Defs.NEMESIS_NAMES)
+		nemeses.append(n)
 
 
 # -------------------------------------------------------------- rewards

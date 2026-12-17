@@ -45,7 +45,7 @@ number shown beside it). Paths branch but never cross.
 | `B` Battle | A small fortress (2x2, 3x2, 2x3, 4x1 or 5x1), 14 + floor soldiers per chamber, 5 minutes | A boon, favouring the status shown on the node |
 | `E` Elite | A 3x2 or 2x3 fortress, 18 + floor per chamber, 50% more Veterans, 6 minutes | A boon as above, plus a captain |
 | `R` Rest | No fight | Recover 40 HP, or recruit 8 allies and a captain |
-| `W` Boss | The full 3x3 fortress, 20 per chamber, 12 minutes; the chamber farthest from the Camp is held by a **Warlord** (`{W}`), a Commander with 3x HP | Win the run |
+| `W` Boss | The full 3x3 fortress, 20 per chamber, 12 minutes; the chamber farthest from the Camp is held by a **Warlord** (`{W}`), a Commander with 3x HP that falls back from chamber to chamber (see [Fleeing Commanders](#fleeing-commanders)) | Win the run |
 
 Floor 1 is all battles, floor 3 always has a rest, and the floor before the
 boss is all rest stops. The panel beside the map describes each node you can
@@ -85,8 +85,9 @@ chambers (`O`) and a chamber under threat (`!`, blinking).
 3. While the Commander lives, reinforcements keep coming: whenever half or fewer
    remain, a wave is announced (blinking `!` at the edge, banner on the bottom
    border) and arrives 2.5s later to bring the room back to full strength.
-4. Kill the Commander and reinforcements stop. Defeat the remaining soldiers
-   and the chamber is **claimed**: you gain its perk.
+4. Kill the Commander, or make it flee (see [Nemeses](#nemeses)), and
+   reinforcements stop. Defeat the remaining soldiers and the chamber is
+   **claimed**: you gain its perk.
 
 Nothing heals you during a mission: not claiming a chamber, not reinforcement
 waves, not killing a Commander. Your HP has to last the whole fortress.
@@ -294,7 +295,61 @@ Soldiers fight as squads rather than a mob:
 |---|---|---|
 | Infantry | `e` | Weak, fast, numerous. A light combo plus a heavy kills one. |
 | Veteran | `v` | About 3x HP, hits for 9 (3x an Infantry), slower 0.7s wind-up (`V`). Armoured: light attacks damage it but barely push it and **cannot interrupt its swing** ("ARMOR" pops up). Heavy and Musou stagger it (as does anything, with the Armory held next door). Six in a chamber's starting garrison plus one per chamber you hold (scaled down with smaller garrisons); reinforcements are more likely to be Veterans as you progress (20% rising to 50%). |
-| Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter. |
+| Commander | `{C}` | One per chamber, with an HP bar on the HUD. While it lives, reinforcements keep arriving. Heavies barely move it and only Musou staggers it. Its slam is telegraphed by a pulsing red ring that fills in over 0.9s; step outside the ring to avoid 14 damage. Killing it gives +50% Musou meter. Badly hurt, it may flee (`{C}` blinks yellow). |
+
+## Weaknesses and Nemeses
+
+### Weapon weaknesses
+
+Every weapon has one trait that blunts it. A foe with that trait takes half
+damage from the weapon and is never staggered by it (`RESISTED` pops up).
+Other weapons hit it as normal, so switch.
+
+| Trait | Counters | Notes |
+|---|---|---|
+| Plated | Sword | |
+| Parrying | Spear | |
+| Nimble | Axe | |
+| Shielded | Bow | Only arrows that strike its front; shoot it in the back |
+| Watchful | Daggers | Also cannot be backstabbed |
+| Warded | Magic | |
+
+Three chambers in four drill against one weapon: their Commander and every
+Veteran (reinforcements and counterattacks included) carry that chamber's
+trait. Infantry never do. The log names the trait as you storm the chamber,
+and the HUD line under the Commander's HP keeps it in view.
+
+Status damage (burn, poison, shock and so on) is never resisted.
+
+### Fleeing Commanders
+
+A Commander brought below 30% HP may break and run (30% chance) for a doorway,
+preferring one to a hostile chamber, the farthest from you. The HUD shows
+`FLEEING`. Cut it down before it reaches the doorway, or it escapes. Either way
+the chamber's reinforcements stop, so a Commander that flees is beaten for this
+fight, but it is not dead. Leaving the chamber while it runs lets it go.
+
+**The Warlord** retreats rather than flees: at 60% and again at 30% HP it falls
+back through a doorway to a hostile chamber next door, keeping its wounds, and
+takes command there. With no hostile chamber next door it stands its ground.
+The Warlord's chamber always drills against your most-used weapon.
+
+### Nemeses
+
+In a run, every Commander that escapes becomes a **Nemesis**: it gets a name,
+rank 1 and a place on the map screen's Nemeses list. Later fights field
+Nemeses still at large (one in a battle, up to two in an elite or the boss
+fight), each commanding a chamber.
+
+The game tallies the damage you deal with each weapon over the whole run. A
+returning Nemesis is drilled against your favourite weapons at the moment you
+storm its chamber: rank 1 counters your top weapon, rank 2 your top two, rank
+3 your top three. Its title comes from its first trait (*Brask the Ironclad*
+resists the Sword) and its Veterans share all its traits. It also has 30% more
+HP per rank.
+
+A Nemesis flees more readily (50%), and each escape ranks it up. At rank 3 it
+fights to the death. Kill one to take it off the list and fill your Musou meter.
 
 ## Run
 

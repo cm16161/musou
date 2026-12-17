@@ -124,6 +124,16 @@ OVERLOAD_DAMAGE = 20
 OVERLOAD_RADIUS = 4.0
 ARC_TIME = 0.2
 WARLORD_HP = 3
+WARLORD_RETREATS = (0.6, 0.3)   # HP fractions at which the Warlord falls back to a hostile chamber next door
+FLEE_HP = 0.3            # a Commander this badly hurt may run for a doorway
+FLEE_CHANCE = 0.3
+NEMESIS_FLEE_CHANCE = 0.5
+FLEE_SPEED = 8.0
+FLEE_EXIT = 1.5          # reaching this close to the doorway gets it away
+NEMESIS_MAX_RANK = 3
+NEMESIS_HP = 0.3         # extra Commander HP per rank
+TRAIT_CHANCE = 0.75      # chance a chamber's Commander and Veterans are drilled against one weapon
+RESIST_DAMAGE = 0.5
 ENEMY_TURN_RATE = 4.0    # radians per second; slow enough that a dash past a soldier leaves its back open
 BACKSTAB_COS = 0.5       # a hit lands from behind within 60 degrees of the target's back
 BACKSTAB_DAMAGE = 2.0
@@ -144,6 +154,7 @@ DOOR_HALF_WIDTH = 2    # doorway spans 2*N+1 cells in the top and bottom walls
 DOOR_HALF_HEIGHT = 1   # and 2*N+1 rows in the side walls
 DOOR_DIRS = {'N': (0, -1), 'S': (0, 1), 'W': (-1, 0), 'E': (1, 0)}
 OPPOSITE = {'N': 'S', 'S': 'N', 'W': 'E', 'E': 'W'}
+SIDE_NAMES = {'N': 'north', 'S': 'south', 'W': 'west', 'E': 'east'}
 
 
 @dataclass(frozen=True, eq=False)
@@ -288,9 +299,51 @@ DAGGERS = Weapon('Daggers', (TWIN_SLASH, TWIN_SLASH, CROSS_CUT),
                  (AMBUSH, BLADE_DANCE, FAN_OF_KNIVES, EVISCERATE), SHADOW_STORM)
 MAGIC = Weapon('Magic', (FIREBOLT, FIREBOLT, FIREBALL), (METEOR, FROST_NOVA, CHAIN_LIGHTNING, BLIZZARD), CATACLYSM)
 WEAPONS = (SWORD, SPEAR, AXE, BOW, DAGGERS, MAGIC)
+SPEC_WEAPON = {spec: w for w in WEAPONS for top in w.lights + w.finishers + (w.musou,)
+               for spec in (top, top.finale) if spec}
 BACKSTABBERS = {spec for top in DAGGERS.lights + DAGGERS.finishers + (DAGGERS.musou,)
                 for spec in (top, top.finale) if spec}
 STRONG_FINISHERS = {spec for w in WEAPONS for top in w.finishers[2:] for spec in (top, top.finale) if spec}
+
+
+# Each weapon has one trait that blunts it: a resisting foe takes half damage from it and is not staggered by it.
+WEAKNESS = {'Sword': 'plated', 'Spear': 'parrying', 'Axe': 'nimble', 'Bow': 'shielded', 'Daggers': 'watchful',
+            'Magic': 'warded'}
+TRAITS = tuple(WEAKNESS.values())
+TRAIT_WEAPON = {t: w for w, t in WEAKNESS.items()}
+TRAIT_NAMES = {'plated': 'Plated', 'parrying': 'Parrying', 'nimble': 'Nimble', 'shielded': 'Shielded',
+               'watchful': 'Watchful', 'warded': 'Warded'}
+TRAIT_TEXT = {'plated': 'Sword glances off plate',
+              'parrying': 'parries Spear thrusts',
+              'nimble': 'sidesteps slow Axe blows',
+              'shielded': 'blocks arrows from the front',
+              'watchful': 'never shows its back to Daggers',
+              'warded': 'wards against Magic'}
+EPITHETS = {'plated': 'Ironclad', 'parrying': 'Parrier', 'nimble': 'Quick', 'shielded': 'Shieldbearer',
+            'watchful': 'Wary', 'warded': 'Spellproof'}
+NEMESIS_NAMES = ('Brask', 'Morvane', 'Hadrek', 'Sorrel', 'Vesk', 'Ottar', 'Durn', 'Ilsa', 'Fenwick', 'Garro',
+                 'Tamsin', 'Corvo', 'Rhun', 'Yarrow', 'Belka', 'Oskar')
+
+
+@dataclass(eq=False)
+class Nemesis:
+    """A Commander that ran from you and comes back in a later mission, drilled against your favourite weapons."""
+    name: str
+    rank: int = 1
+    traits: tuple = ()
+    origin: str = ''     # the chamber it last fled from
+
+    @property
+    def title(self):
+        return f'{self.name} the {EPITHETS[self.traits[0]]}' if self.traits else self.name
+
+
+def counter_traits(usage, count, rng):
+    """Traits against the `count` weapons that have dealt the most damage; random ones make up any shortfall."""
+    favourites = sorted((w for w in usage if usage[w] > 0), key=lambda w: -usage[w])[:count]
+    traits = [WEAKNESS[w] for w in favourites]
+    rest = [t for t in TRAITS if t not in traits]
+    return tuple(traits + rng.sample(rest, count - len(traits)))
 
 
 @dataclass(frozen=True)
@@ -501,6 +554,10 @@ class Enemy:
         self.poison_tick = 0.0
         self.rooted = 0.0
         self.warlord = False
+        self.traits = ()
+        self.nemesis = None
+        self.flee_at = []         # HP fractions still to cross at which this Commander considers running
+        self.fleeing = None       # the side it is running for
 
     @property
     def tumbling(self):
@@ -509,7 +566,7 @@ class Enemy:
     def knock(self, direction, distance, stagger, armoured=True):
         """Returns False when armour absorbed the stagger."""
         distance *= self.kind.knockback_taken
-        staggered = stagger >= (self.kind.stagger_threshold if armoured else 0.0)
+        staggered = stagger > 0 and stagger >= (self.kind.stagger_threshold if armoured else 0.0)
         if not staggered:
             distance *= 0.5
         self.kbx = direction[0] * distance * KNOCKBACK_DECAY
@@ -532,6 +589,8 @@ class Room:
     left_at: float = 0.0
     defending: bool = False   # an assault arrived while the player was here
     captain: 'Enemy' = None   # allied captain posted here; persists, with its HP, while the chamber is yours
+    traits: tuple = ()        # what the garrison's Commander and Veterans resist
+    nemesis: 'Nemesis' = None
 
 
 @dataclass(frozen=True)
@@ -546,6 +605,7 @@ class Mission:
     veteran_scale: float = 1.0    # multiplies each garrison's starting Veterans
     warlord: bool = False         # the chamber farthest from the Camp is held by a Warlord
     layout: tuple = None          # ((pos, perk), ...) for every chamber; None draws a new one each run
+    nemeses: tuple = ()           # Nemesis records, each given command of a chamber
 
     def __post_init__(self):
         if not (1 <= self.cols <= MAX_BOARD_SIDE and 1 <= self.rows <= MAX_BOARD_SIDE) or self.cols * self.rows < 2:
@@ -622,6 +682,7 @@ class Strike:
     crits: int = 0
     shattered: int = 0
     shocked: set = field(default_factory=set)   # each foe sends out at most one arc per attack
+    resisted: bool = False
 
 
 @dataclass
@@ -683,6 +744,9 @@ class Stats:
     crits: int = 0
     shatters: int = 0
     status_kills: int = 0
+    escaped: int = 0
+    nemeses_slain: int = 0
+    resisted: int = 0
 
 
 class Game:
@@ -699,6 +763,14 @@ class Game:
             hx, hy = self.home
             self.warlord_room = max((pos for pos in self.rooms if pos != self.home),
                                     key=lambda pos: (abs(pos[0] - hx) + abs(pos[1] - hy), pos))
+        self.warlord_reserve = None   # the Warlord, waiting in an unvisited chamber it fell back to
+        self.usage = {}               # damage dealt with each weapon, by name; a run carries it between missions
+        self.escaped = []             # Nemesis records of Commanders that got away this mission
+        self.slain = []               # Nemeses killed this mission
+        if self.mission.nemeses:
+            free = [pos for pos in self.rooms if pos not in (self.home, self.warlord_room)]
+            for n, pos in zip(self.mission.nemeses, self.rng.sample(free, min(len(free), len(self.mission.nemeses)))):
+                self.rooms[pos].nemesis = n
         self.room_wave = 0
         self.enemies = []
         self.allies = []
@@ -888,10 +960,8 @@ class Game:
             else:
                 self._post_captain(room)
         elif room.garrison is None:
-            self.enemies = self._spawn_garrison()
             self.add_log(f'Storming {room.name}!', 'hurt')
-            if (room.gx, room.gy) == self.warlord_room:
-                self.add_log('The WARLORD holds this chamber!', 'hurt')
+            self.enemies = self._spawn_garrison()
             self.flash, self.flash_kind = 0.15, 'heavy'
         else:
             self.enemies = room.garrison
@@ -901,9 +971,13 @@ class Game:
             self.add_log(f'{room.name}: {len(self.enemies)} regroup', 'hurt')
             if rejoined:
                 self.add_log(f'{rejoined} fresh soldiers rejoined', 'hurt')
+            if any(e.warlord for e in self.enemies):
+                self.add_log('The WARLORD holds this chamber!', 'hurt')
 
     def _leave_room(self):
         room = self.room
+        for e in [e for e in self.enemies if e.alive and e.fleeing]:
+            self._escape(e)
         for a in self.allies:
             if a.alive and a is not room.captain:
                 self._return_ally(a)
@@ -1044,10 +1118,41 @@ class Game:
         bx = cx + math.cos(away) * self.width * 0.25
         by = cy + math.sin(away) * self.height * ASPECT * 0.25
         commander = Enemy(*self.clamp(bx, by), rng, level, COMMANDER)
-        if (self.room.gx, self.room.gy) == self.warlord_room:
+        room = self.room
+        if (room.gx, room.gy) == self.warlord_room and self.warlord_reserve:
+            commander, self.warlord_reserve = self.warlord_reserve, None
+            commander.x, commander.y = self.clamp(bx, by)
+            room.traits = commander.traits
+        elif (room.gx, room.gy) == self.warlord_room:
             commander.warlord = True
             commander.hp = commander.max_hp = commander.max_hp * WARLORD_HP
+            commander.flee_at = list(WARLORD_RETREATS)
+            room.traits = counter_traits(self.usage, 1, rng)
+        elif room.nemesis:
+            n = room.nemesis
+            n.traits = room.traits = counter_traits(self.usage, n.rank, rng)
+            commander.nemesis = n
+            commander.hp = commander.max_hp = round(commander.max_hp * (1 + NEMESIS_HP * n.rank))
+            commander.flee_at = [FLEE_HP] if n.rank < NEMESIS_MAX_RANK else []
+        else:
+            commander.flee_at = [FLEE_HP]
+            if TRAIT_CHANCE and rng.random() < TRAIT_CHANCE:
+                room.traits = (rng.choice(TRAITS),)
+        commander.traits = room.traits
+        for e in enemies:
+            if e.kind is VETERAN:
+                e.traits = room.traits
         enemies.append(commander)
+        if commander.warlord:
+            self.add_log('The WARLORD holds this chamber!', 'hurt')
+        if commander.nemesis:
+            n = commander.nemesis
+            self.add_log(f'{n.title} returns!', 'musou')
+            self.add_log(f'Rank {n.rank}, fled from {n.origin}' if n.origin else f'Rank {n.rank} nemesis', 'hurt')
+        if len(room.traits) == 1:
+            self.add_log(f'{TRAIT_NAMES[room.traits[0]]}: {TRAIT_TEXT[room.traits[0]]}', 'title')
+        elif room.traits:
+            self.add_log('Resists ' + ', '.join(TRAIT_WEAPON[t] for t in room.traits), 'title')
         return enemies
 
     def commander(self):
@@ -1101,7 +1206,9 @@ class Game:
         missing = self.mission.garrison - alive
         return math.ceil(missing / 2) if self._near(self.room, 'gate') else missing
 
-    def _raise_squad(self, x, y, count, level, role, side=1, spread=3.0):
+    def _raise_squad(self, x, y, count, level, role, side=1, spread=3.0, traits=None):
+        """Veterans share `traits`, by default those of the chamber the player is in."""
+        traits = self.room.traits if traits is None else traits
         base, growth, cap = VETERAN_CHANCE
         veteran_chance = min(cap, base + growth * (level - 1))
         squad = Squad(role, count, side)
@@ -1111,6 +1218,8 @@ class Game:
             sx, sy = self.clamp(x + self.rng.uniform(-spread, spread), y + self.rng.uniform(-spread, spread))
             e = Enemy(sx, sy, self.rng, level, kind)
             e.squad = squad
+            if kind is VETERAN:
+                e.traits = traits
             members.append(e)
         return members
 
@@ -1209,9 +1318,10 @@ class Game:
         x, y = self.door_point(self._side_towards(target, a.source), inset=3.0)
         size = max(3, round(ASSAULT_SIZE * self.mission.scale))
         level, third = self._level(), size // 3
-        force = (self._raise_squad(x, y, size - 2 * third, level, 'line', spread=5.0)
-                 + self._raise_squad(x, y, third, level, 'flank', -1, spread=5.0)
-                 + self._raise_squad(x, y, third, level, 'flank', 1, spread=5.0))
+        traits = a.source.traits
+        force = (self._raise_squad(x, y, size - 2 * third, level, 'line', spread=5.0, traits=traits)
+                 + self._raise_squad(x, y, third, level, 'flank', -1, spread=5.0, traits=traits)
+                 + self._raise_squad(x, y, third, level, 'flank', 1, spread=5.0, traits=traits))
         if target is self.room:
             self.assaults.remove(a)
             self._defend(target, force)
@@ -1226,6 +1336,7 @@ class Game:
 
     def _defend(self, room, force):
         room.claimed = False
+        room.traits = next((e.traits for e in force if e.traits), ())
         room.defending = True
         self.enemies.extend(force)
         self.support_timer = ALLY_FIRST
@@ -1265,6 +1376,7 @@ class Game:
 
     def _overrun(self, target, force):
         target.claimed = False
+        target.traits = next((e.traits for e in force if e.traits), ())
         target.garrison = force
         target.wave = 0
         target.left_at = self.time
@@ -1473,8 +1585,8 @@ class Game:
         spec, s, p = spec or strike.spec, self.stats, self.player
         damage = spec.damage
         backstab = False
-        if spec in BACKSTABBERS:
-            blow = direction if spec.shape == 'arrow' else normalize(e.x - p.x, e.y - p.y)
+        blow = direction if spec.shape == 'arrow' else normalize(e.x - p.x, e.y - p.y)
+        if spec in BACKSTABBERS and 'watchful' not in e.traits:
             backstab = self._from_behind(e, blow)
         if backstab:
             damage *= BACKSTAB_DAMAGE
@@ -1490,6 +1602,12 @@ class Game:
             damage *= KEEP_COMMANDER_DAMAGE
         if e.rooted > 0:
             damage *= DEEP_ROOTS_BONUS if self.has('deep-roots') else ROOT_BONUS
+        weapon = SPEC_WEAPON.get(spec)
+        resisted = weapon is not None and self._resists(e, WEAKNESS[weapon.name], blow)
+        if resisted:
+            damage *= RESIST_DAMAGE
+            strike.resisted = True
+            s.resisted += 1
         chance = self.crit_chance
         if chance > 0 and self.rng.random() < chance:
             damage *= CRIT_DAMAGE
@@ -1497,13 +1615,18 @@ class Game:
             s.crits += 1
         damage = round(damage)
         dealt = min(damage, e.hp)
+        if weapon:
+            self.usage[weapon.name] = self.usage.get(weapon.name, 0) + dealt
         strike.damage += dealt
         strike.hits += 1
         s.damage_dealt += dealt
         s.hits += 1
         e.hp -= damage
         armoured = not (e.kind is VETERAN and self._near(self.room, 'armory')) and not (backstab and e.kind is not COMMANDER)
-        if not e.knock(direction, spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger, armoured):
+        knockback, stagger = spec.knockback * self.rng.uniform(0.85, 1.15), spec.stagger
+        if resisted:
+            knockback, stagger = knockback * 0.5, 0.0
+        if not e.knock(direction, knockback, stagger, armoured) and not resisted:
             strike.armored = True
         e.flash = 0.15
         strike.meter += spec.meter_per_hit
@@ -1518,6 +1641,8 @@ class Game:
             s.defeated += 1
             s.veterans += e.kind is VETERAN
             s.commanders += e.kind is COMMANDER
+            if e.nemesis:
+                self._avenge(e.nemesis)
             if e.burn > 0:
                 self._spread_burn(e)
         elif status == 'burn':
@@ -1533,6 +1658,83 @@ class Game:
             self._shock_from(e, strike, potency)
         elif shattered and self.has('thunderfrost'):
             self._shock_from(e, strike)
+
+    def _resists(self, e, trait, blow):
+        """A shield only turns arrows that strike it from the front."""
+        if trait not in e.traits:
+            return False
+        return trait != 'shielded' or e.facing[0] * blow[0] + e.facing[1] * blow[1] < 0
+
+    # --------------------------------------------------------------- nemeses
+
+    def _avenge(self, n):
+        p = self.player
+        self.slain.append(n)
+        self.stats.nemeses_slain += 1
+        p.meter = 100.0
+        self.add_log(f'{n.title} is slain!', 'musou')
+        self.floaters.append(Floater('NEMESIS SLAIN!', p.x, p.y - ASPECT * 3.5, 'musou', 2.0))
+
+    def _consider_flight(self, e):
+        """Called as the Commander's HP crosses a threshold in `flee_at`; it may make for a doorway."""
+        while e.flee_at and e.hp <= e.max_hp * e.flee_at[0]:
+            e.flee_at.pop(0)
+        if e.fleeing:
+            return
+        doors = self.doors()
+        if e.warlord:
+            sides = [s for s in doors if not self.neighbour(s).claimed]
+        else:
+            if self.rng.random() >= (NEMESIS_FLEE_CHANCE if e.nemesis else FLEE_CHANCE):
+                return
+            sides = [s for s in doors if not self.neighbour(s).claimed] or doors
+        if not sides:
+            return
+        p = self.player
+        e.fleeing = max(sides, key=lambda s: math.hypot(self.door_point(s)[0] - p.x, self.door_point(s)[1] - p.y))
+        e.state, e.windup, e.engaged = 'chase', 0.0, True
+        e.walk_speed, e.speed = e.speed, FLEE_SPEED
+        who = 'The WARLORD' if e.warlord else e.nemesis.title if e.nemesis else 'The Commander'
+        self.add_log(f'{who} flees {SIDE_NAMES[e.fleeing]}!', 'hurt')
+        self.add_log('Cut it down before it escapes', 'info')
+        self.floaters.append(Floater('FLEEING!', e.x, e.y - ASPECT * 1.5, 'title', 1.5))
+
+    def _escape(self, e):
+        """The fleeing Commander reaches its doorway: the Warlord falls back next door, anyone else is gone."""
+        side, e.fleeing = e.fleeing, None
+        dest = self.neighbour(side)
+        e.alive = False
+        e.corpse = 0.0
+        e.kbx = e.kby = 0.0
+        self.stats.escaped += 1
+        self.enemies = [o for o in self.enemies if o is not e]
+        if e.warlord:
+            e.alive = True
+            e.speed = e.walk_speed
+            e.state, e.target, e.engaged, e.post, e.windup = 'chase', None, False, None, 0.0
+            self.warlord_room = (dest.gx, dest.gy)
+            if dest.garrison is None:
+                self.warlord_reserve = e
+            else:
+                e.x, e.y = self.width / 2, self.height * ASPECT / 2
+                dest.garrison = [o for o in dest.garrison if o.kind is not COMMANDER] + [e]
+                dest.traits = e.traits
+            self.add_log(f'The WARLORD falls back to {dest.name}!', 'hurt')
+            return
+        n = e.nemesis
+        if n:
+            n.rank = min(NEMESIS_MAX_RANK, n.rank + 1)
+        else:
+            n = Nemesis(self._nemesis_name())
+        n.origin = self.room.name
+        self.escaped.append(n)
+        self.add_log(f'{n.name} escapes! It will be back', 'hurt')
+        p = self.player
+        self.floaters.append(Floater('ESCAPED!', p.x, p.y - ASPECT * 3, 'hurt', 1.8))
+
+    def _nemesis_name(self):
+        taken = {n.name for n in self.mission.nemeses + tuple(self.escaped)}
+        return self.rng.choice([name for name in NEMESIS_NAMES if name not in taken] or NEMESIS_NAMES)
 
     # -------------------------------------------------------------- statuses
 
@@ -1604,6 +1806,8 @@ class Game:
             if e.kind is COMMANDER:
                 self.add_log('COMMANDER DEFEATED!', 'musou')
                 self.floaters.append(Floater('COMMANDER DOWN!', p.x, p.y - ASPECT * 3, 'musou', 1.8))
+            if e.nemesis:
+                self._avenge(e.nemesis)
             if e.burn > 0:
                 self._spread_burn(e)
 
@@ -1659,6 +1863,8 @@ class Game:
             self.add_log(f'{spec.name}: miss', 'dim')
         if armored:
             self.floaters.append(Floater('ARMOR', p.x, p.y + ASPECT * 2.5, 'dim', 0.5))
+        if strike.resisted:
+            self.floaters.append(Floater('RESISTED', p.x, p.y + ASPECT * 3, 'dim', 0.7))
         if strike.backstabs:
             self.floaters.append(Floater('BACKSTAB!', p.x, p.y - ASPECT * 2.5, 'heavy', 1.0))
         elif strike.crits:
@@ -1980,6 +2186,8 @@ class Game:
             self._tick_status(e, dt)
             if not e.alive:
                 continue
+            if e.flee_at and e.hp <= e.max_hp * e.flee_at[0]:
+                self._consider_flight(e)
 
             kind = e.kind
             slow = 1.0 - CHILL_SLOW * e.chill
@@ -2017,6 +2225,13 @@ class Game:
                         attackers -= 1
                     if target is p and e.squad:
                         e.engaged, e.returning = False, True
+            elif e.fleeing:
+                gx, gy = self.door_point(e.fleeing, inset=0.5)
+                gd = math.hypot(gx - e.x, gy - e.y)
+                if gd <= FLEE_EXIT:
+                    self._escape(e)
+                    continue
+                vx, vy = (gx - e.x) / gd * e.speed, (gy - e.y) / gd * e.speed
             else:
                 if kind is COMMANDER and not e.engaged and self._commander_advances(e, alive):
                     e.engaged = True

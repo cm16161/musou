@@ -10,6 +10,7 @@ var failures := 0
 func _init() -> void:
 	test_boon_draw()
 	test_run_map()
+	test_weaknesses_and_nemeses()
 	test_mission_bot()
 	test_full_run_bot()
 	print('FAILED: %d' % failures if failures else 'ALL PASSED')
@@ -35,6 +36,34 @@ func test_boon_draw() -> void:
 	check(with_duo[0].requires.size() > 1, 'a duo leads the offer once one is available')
 	var narrowed := Defs.draw_boons(rng, {}, {}, 'poison')
 	check(narrowed.all(func(b): return b.status == 'poison' or 'poison' in b.requires), 'status narrows the offer')
+
+
+func test_weaknesses_and_nemeses() -> void:
+	print('weaknesses and nemeses')
+	var rng := Rng.new(1)
+	var traits := Defs.counter_traits({'Sword': 10, 'Axe': 100, 'Bow': 50}, 2, rng)
+	check(traits == ['nimble', 'shielded'], 'nemeses counter the most-used weapons (%s)' % [traits])
+
+	var m := Game.Mission.new()
+	m.nemeses = [Defs.Nemesis.new('Brask', 1, 'North Gate')]
+	var g := Game.new(1, m)
+	g.usage = {'Spear': 200}
+	var pos: Vector2i = g.rooms.keys().filter(func(k): return g.rooms[k].nemesis != null)[0]
+	g.enter_room(pos)
+	var boss := g.commander()
+	check(boss.nemesis == m.nemeses[0] and boss.traits == ['parrying'], 'a nemesis returns drilled against the Spear')
+	check(m.nemeses[0].title() == 'Brask the Parrier', 'it takes its title from its trait')
+
+	g.player.invulnerable = 1e9
+	boss.fleeing = g.doors()[0]
+	boss.speed = Defs.FLEE_SPEED
+	var t := 0.0
+	while boss.alive and t < 20.0:
+		g.update(DT)
+		t += DT
+	check(not boss.alive and g.escaped == m.nemeses and m.nemeses[0].rank == 2,
+			'a fleeing nemesis escapes and ranks up (rank %d)' % m.nemeses[0].rank)
+	check(g.commander() == null, 'with its Commander gone the chamber stops reinforcing')
 
 
 func test_run_map() -> void:

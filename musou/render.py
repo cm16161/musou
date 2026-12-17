@@ -4,7 +4,8 @@ import curses
 import math
 import textwrap
 
-from .game import ASPECT, CAPTAIN, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, VETERAN, WEAPONS, in_area
+from .game import (ASPECT, CAPTAIN, COMMANDER, COMMANDER_SLAM, PERK_TEXT, PLAYER_HP, TRAIT_NAMES, TRAIT_WEAPON,
+                   VETERAN, WEAPONS, in_area)
 from .run import FLOORS as RUN_FLOORS
 
 HUD_WIDTH = 34
@@ -303,6 +304,8 @@ class Renderer:
         if boss:
             extra = curses.A_REVERSE if boss.flash > 0 or boss.state == 'windup' else 0
             style = 'hurt' if boss.state == 'windup' else 'stagger' if boss.state == 'stagger' else 'commander'
+            if boss.fleeing and self.frame % 6 < 3:
+                style = 'title'
             for i, glyph in enumerate('{W}' if boss.warlord else '{C}'):
                 self.cell(game, boss.x - 1 + i, boss.y, glyph, style, extra)
 
@@ -430,6 +433,14 @@ class Renderer:
             self.put(y, x + 6, f'[{bar(c.hp, c.max_hp, 18)}] {max(0, int(c.hp)):3d}', 'kill')
         elif not room.claimed:
             line('CMDR  none - clear the room!', 'kill')
+        y += 1
+        resists = '/'.join(TRAIT_WEAPON[t] for t in room.traits)
+        if boss and boss.fleeing:
+            line('      FLEEING - cut it down!', 'title', curses.A_BOLD)
+        elif boss and boss.nemesis:
+            line(f'{boss.nemesis.name} R{boss.nemesis.rank} resists {resists}'[:HUD_WIDTH], 'musou')
+        elif room.traits and not room.claimed:
+            line(f'{TRAIT_NAMES[room.traits[0]]}: resists {resists}'[:HUD_WIDTH], 'title')
         y += 1
         line(f'Army  {game.reserve} allies  {game.captains_spare} captains spare'[:HUD_WIDTH],
              'kill' if game.reserve else 'hurt')
@@ -574,6 +585,7 @@ class Renderer:
             f'Critical hits   {s.crits:>6}',
             f'Shatters        {s.shatters:>6}',
             f'Status kills    {s.status_kills:>6}',
+            f'Fled / avenged  {s.escaped:>3} / {s.nemeses_slain}',
             '',
             self.footer,
         ]
@@ -663,6 +675,16 @@ class Renderer:
                 line(f'  {fight}')
                 y += 1
                 line(f'  {reward}', 'kill')
+                y += 1
+        if run.nemeses:
+            y += 1
+            line('-- Nemeses ' + '-' * (HUD_WIDTH - 12), 'dim')
+            y += 1
+            for n in sorted(run.nemeses, key=lambda n: -n.rank)[:3]:
+                line(f'{n.name} R{n.rank}  fled {n.origin}', 'hurt')
+                y += 1
+            if len(run.nemeses) > 3:
+                line(f'+{len(run.nemeses) - 3} more at large', 'dim')
                 y += 1
         y = max(y + 1, 18)
         line('-- Legend ' + '-' * (HUD_WIDTH - 11), 'dim')

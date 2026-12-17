@@ -10,6 +10,9 @@ from musou.input import InputHandler
 DT = 1.0 / g.FPS
 # Random crits would make exact-damage checks depend on the seed; crit tests switch them back on.
 g.CRIT_CHANCE = 0.0
+# Likewise random flight and garrison traits; the Nemesis tests switch them back on.
+g.FLEE_CHANCE = g.NEMESIS_FLEE_CHANCE = 0.0
+g.TRAIT_CHANCE = 0.0
 
 
 def run(game, seconds):
@@ -1934,3 +1937,278 @@ class RunOverrides(unittest.TestCase):
         run = rn.Run(1)
         node = run.floors[0][0]
         self.assertEqual(node.mission(run.board, run.garrison), node.mission())
+
+
+class Weaknesses(unittest.TestCase):
+    def light_damage(self, weapon, traits=(), facing=(-1.0, 0.0)):
+        game = armed(weapon, [(3, 0)])
+        e = game.enemies[0]
+        e.traits, e.facing = traits, facing
+        game.request_attack('light')
+        run(game, 0.6)
+        return 1000 - e.hp, game
+
+    def test_each_weapon_deals_half_damage_to_the_trait_that_counters_it(self):
+        for weapon in g.WEAPONS:
+            trait = g.WEAKNESS[weapon.name]
+            plain, _ = self.light_damage(weapon)
+            resisted, game = self.light_damage(weapon, (trait,))
+            self.assertGreater(plain, 0, weapon.name)
+            self.assertAlmostEqual(resisted, plain * g.RESIST_DAMAGE, delta=1, msg=weapon.name)
+            self.assertEqual(game.stats.resisted, 1 if weapon is not g.DAGGERS else 2)
+            other = next(t for t in g.TRAITS if t != trait)
+            self.assertEqual(self.light_damage(weapon, (other,))[0], plain, weapon.name)
+
+    def test_weapon_usage_is_tallied_by_damage_dealt(self):
+        _, game = self.light_damage(g.AXE)
+        game.select_weapon(g.WEAPONS.index(g.BOW))
+        wait_until_ready(game)
+        game.request_attack('light')
+        run(game, 0.6)
+        self.assertEqual(set(game.usage), {'Axe', 'Bow'})
+        self.assertEqual(sum(game.usage.values()), game.stats.damage_dealt)
+
+    def test_resisted_hits_do_not_stagger(self):
+        game = armed(g.AXE, [(3, 0)])
+        e = game.enemies[0]
+        e.traits = ('nimble',)
+        game.request_attack('light')
+        run(game, g.CHOP.startup + DT)
+        self.assertNotEqual(e.state, 'stagger')
+
+    def test_shields_only_turn_arrows_from_the_front(self):
+        front, _ = self.light_damage(g.BOW, ('shielded',), facing=(-1.0, 0.0))
+        back, _ = self.light_damage(g.BOW, ('shielded',), facing=(1.0, 0.0))
+        self.assertEqual(back, g.SHOT.damage)
+        self.assertEqual(front, round(g.SHOT.damage * g.RESIST_DAMAGE))
+
+    def test_watchful_foes_cannot_be_backstabbed(self):
+        damage, game = self.light_damage(g.DAGGERS, ('watchful',), facing=(1.0, 0.0))
+        self.assertEqual(game.stats.backstabs, 0)
+        self.assertEqual(damage, 2 * round(g.TWIN_SLASH.damage * g.RESIST_DAMAGE))
+
+    def test_counter_traits_target_the_favourite_weapons(self):
+        rng = g.random.Random(1)
+        usage = {'Sword': 10, 'Axe': 100, 'Bow': 50, 'Magic': 0}
+        self.assertEqual(g.counter_traits(usage, 2, rng), ('nimble', 'shielded'))
+        traits = g.counter_traits({'Magic': 5}, 3, rng)
+        self.assertEqual(traits[0], 'warded')
+        self.assertEqual(len(set(traits)), 3)
+
+    def test_a_chamber_can_drill_its_commander_and_veterans_against_one_weapon(self):
+        g.TRAIT_CHANCE = 1.0
+        try:
+            game = battle(seed=3)
+        finally:
+            g.TRAIT_CHANCE = 0.0
+        traits = game.room.traits
+        self.assertEqual(len(traits), 1)
+        for e in game.enemies:
+            self.assertEqual(e.traits, traits if e.kind in (g.VETERAN, g.COMMANDER) else ())
+        run(game, 0.1)
+        reinforcements = game._raise_squad(10, 10, 20, 5, 'ring')
+        self.assertTrue(all(e.traits == traits for e in reinforcements if e.kind is g.VETERAN))
+
+
+def fled(game, boss, seconds=20):
+    game.player.invulnerable = 1e9
+    for _ in range(int(seconds * g.FPS)):
+        game.update(DT)
+        if not boss.alive or boss not in game.enemies:
+            return
+    raise AssertionError('the Commander never got away')
+
+
+class Flight(unittest.TestCase):
+    def setUp(self):
+        g.FLEE_CHANCE = g.NEMESIS_FLEE_CHANCE = 1.0
+
+    def tearDown(self):
+        g.FLEE_CHANCE = g.NEMESIS_FLEE_CHANCE = 0.0
+
+    def test_a_badly_hurt_commander_runs_for_a_door_and_escapes(self):
+        game = battle()
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.25)
+        game.update(DT)
+        self.assertIn(boss.fleeing, game.doors())
+        fled(game, boss)
+        self.assertIsNone(game.commander())
+        self.assertEqual(game.stats.escaped, 1)
+        self.assertEqual(game.stats.commanders, 0)
+        [n] = game.escaped
+        self.assertEqual((n.rank, n.origin), (1, game.room.name))
+        self.assertIn(n.name, g.NEMESIS_NAMES)
+        self.assertFalse(game.has_commander(game.room))
+
+    def test_it_heads_for_a_hostile_chamber_rather_than_one_of_yours(self):
+        game = battle(room=(1, 0))
+        claim(game, (0, 0))
+        boss = game.commander()
+        boss.hp = 1
+        game.update(DT)
+        self.assertNotEqual(boss.fleeing, 'W')
+
+    def test_a_commander_that_keeps_its_nerve_fights_on(self):
+        g.FLEE_CHANCE = 0.0
+        game = battle()
+        boss = game.commander()
+        boss.hp = 1
+        game.update(DT)
+        self.assertIsNone(boss.fleeing)
+        self.assertEqual(boss.flee_at, [])
+
+    def test_cutting_it_down_before_it_escapes_kills_it(self):
+        game = battle()
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.25)
+        game.update(DT)
+        boss.hp = 1
+        game._status_damage(boss, 5)
+        self.assertEqual(game.stats.commanders, 1)
+        self.assertEqual(game.escaped, [])
+
+    def test_leaving_the_room_lets_it_slip_away(self):
+        game = Game(60, 24, mission=g.CLASSIC, seed=1)
+        walk(game, (1, 0))
+        boss = game.commander()
+        boss.hp = 1
+        game.update(DT)
+        room = game.room
+        walk(game, (-1, 0))
+        self.assertEqual(game.room.name, 'Camp')
+        self.assertEqual(len(game.escaped), 1)
+        self.assertNotIn(boss, room.garrison)
+        self.assertFalse(game.has_commander(room))
+
+
+class Nemeses(unittest.TestCase):
+    def setUp(self):
+        g.FLEE_CHANCE = g.NEMESIS_FLEE_CHANCE = 1.0
+
+    def tearDown(self):
+        g.FLEE_CHANCE = g.NEMESIS_FLEE_CHANCE = 0.0
+
+    def nemesis_game(self, rank=1, usage=None):
+        n = g.Nemesis('Brask', rank=rank, origin='North Gate')
+        game = Game(60, 24, seed=1, mission=g.Mission(layout=g.CLASSIC_LAYOUT, nemeses=(n,)))
+        game.usage = usage or {}
+        [pos] = [pos for pos, r in game.rooms.items() if r.nemesis is n]
+        game.enter_room(pos)
+        game.support_timer = math.inf
+        return game, n
+
+    def test_a_nemesis_returns_tougher_and_drilled_against_your_favourite_weapons(self):
+        game, n = self.nemesis_game(rank=2, usage={'Spear': 300, 'Sword': 500, 'Bow': 20})
+        boss = game.commander()
+        self.assertIs(boss.nemesis, n)
+        self.assertEqual(boss.max_hp, round(g.COMMANDER.hp * (1 + 2 * g.NEMESIS_HP)))
+        self.assertEqual(n.traits, ('plated', 'parrying'))
+        self.assertEqual(boss.traits, n.traits)
+        self.assertTrue(all(e.traits == n.traits for e in game.enemies if e.kind is g.VETERAN))
+        self.assertEqual(n.title, 'Brask the Ironclad')
+        self.assertTrue(any('Brask the Ironclad' in text for text, _ in game.log))
+
+    def test_slaying_a_nemesis_fills_the_musou_meter(self):
+        game, n = self.nemesis_game()
+        boss = game.commander()
+        boss.hp = 1
+        game._status_damage(boss, 5)
+        self.assertEqual(game.slain, [n])
+        self.assertEqual(game.player.meter, 100)
+        self.assertEqual(game.stats.nemeses_slain, 1)
+
+    def test_a_nemesis_that_escapes_again_ranks_up(self):
+        game, n = self.nemesis_game(rank=1)
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.2)
+        fled(game, boss)
+        self.assertEqual(game.escaped, [n])
+        self.assertEqual(n.rank, 2)
+        self.assertEqual(n.origin, game.room.name)
+
+    def test_a_top_rank_nemesis_fights_to_the_death(self):
+        game, n = self.nemesis_game(rank=g.NEMESIS_MAX_RANK)
+        boss = game.commander()
+        boss.hp = 1
+        game.update(DT)
+        self.assertIsNone(boss.fleeing)
+
+
+class WarlordRetreat(unittest.TestCase):
+    def test_the_warlord_falls_back_to_a_hostile_chamber_with_its_wounds(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(warlord=True, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((2, 2))
+        game.support_timer = math.inf
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.5)
+        game.update(DT)
+        self.assertIn(boss.fleeing, ('N', 'W'))
+        dest = game.neighbour(boss.fleeing)
+        fled(game, boss)
+        self.assertEqual(game.warlord_room, (dest.gx, dest.gy))
+        self.assertIsNone(game.commander())
+        hp = boss.hp
+        game.enter_room((dest.gx, dest.gy))
+        self.assertIs(game.commander(), boss)
+        self.assertEqual(boss.hp, hp)
+        self.assertEqual(sum(e.kind is g.COMMANDER for e in game.enemies), 1)
+        self.assertEqual(boss.flee_at, [g.WARLORD_RETREATS[1]])
+
+    def test_it_joins_a_garrison_you_have_already_met(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(warlord=True, layout=g.CLASSIC_LAYOUT))
+        game.enter_room((1, 2))
+        game.enter_room((2, 2))
+        game.rooms[(2, 1)].claimed = True
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.5)
+        game.update(DT)
+        self.assertEqual(boss.fleeing, 'W')
+        fled(game, boss)
+        garrison = game.rooms[(1, 2)].garrison
+        self.assertEqual([e for e in garrison if e.kind is g.COMMANDER], [boss])
+
+    def test_with_nowhere_to_go_it_stands_its_ground(self):
+        game = Game(60, 24, seed=1, mission=g.Mission(warlord=True, layout=g.CLASSIC_LAYOUT))
+        claim(game, (2, 1), (1, 2))
+        game.enter_room((2, 2))
+        boss = game.commander()
+        boss.hp = round(boss.max_hp * 0.5)
+        game.update(DT)
+        self.assertIsNone(boss.fleeing)
+
+
+class RunNemeses(unittest.TestCase):
+    def test_escaped_commanders_hunt_you_through_the_run(self):
+        run = rn.Run(1)
+        run.pick(0)
+        run.choose(0)
+        game = run.start(60, 24)
+        game.usage = {'Axe': 400}
+        vesk = g.Nemesis('Vesk', origin='East Gate')
+        game.escaped.append(vesk)
+        run.finish(won(game))
+        self.assertEqual(run.nemeses, [vesk])
+        self.assertEqual(run.usage, {'Axe': 400})
+        run.pick(0)
+        run.choose(0)
+        game = run.start(60, 24)
+        self.assertEqual(game.mission.nemeses, (vesk,))
+        self.assertEqual(game.usage, {'Axe': 400})
+        self.assertEqual(sum(r.nemesis is vesk for r in game.rooms.values()), 1)
+        game.slain.append(vesk)
+        run.finish(won(game))
+        self.assertEqual(run.nemeses, [])
+
+    def test_a_name_already_at_large_is_not_reused(self):
+        run = rn.Run(1)
+        run.nemeses = [g.Nemesis('Vesk')]
+        run.pick(0)
+        run.choose(0)
+        game = run.start(60, 24)
+        game.mission.nemeses[0].rank = 2
+        twin = g.Nemesis('Vesk')
+        game.escaped.append(twin)
+        run.finish(won(game))
+        self.assertEqual(len(run.nemeses), 2)
+        self.assertNotEqual(twin.name, 'Vesk')

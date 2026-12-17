@@ -3,8 +3,8 @@
 import random
 from dataclasses import dataclass, field, replace
 
-from .game import (ALLY, ALLY_RESERVE, CAPTAIN_RESERVE, PLAYER_HP, STATUS_NAMES, STATUSES, Game, Mission,
-                   draw_boons)
+from .game import (ALLY, ALLY_RESERVE, CAPTAIN_RESERVE, NEMESIS_NAMES, PLAYER_HP, STATUS_NAMES, STATUSES, Game,
+                   Mission, draw_boons)
 
 BATTLE, ELITE, REST, BOSS = 'battle', 'elite', 'rest', 'boss'
 KIND_NAMES = {BATTLE: 'Battle', ELITE: 'Elite', REST: 'Rest', BOSS: 'Boss'}
@@ -33,6 +33,9 @@ ELITE_VETERANS = 1.5
 BATTLE_TIME = 300.0
 ELITE_TIME = 360.0
 BOSS_TIME = 720.0
+
+# Nemeses each kind of fight can field, drawn from those still at large.
+NEMESIS_SLOTS = {BATTLE: 1, ELITE: 2, BOSS: 2}
 
 REST_HEAL = 40
 RECRUIT_ALLIES = 8
@@ -152,6 +155,8 @@ class Run:
         self.allies = ALLY_RESERVE
         self.captains = CAPTAIN_RESERVE
         self.stats = RunStats()
+        self.usage = {}            # damage dealt with each weapon over the run, which nemeses learn to counter
+        self.nemeses = []          # Commanders that fled and are still at large
         self.outcome = None        # 'won' or 'lost' once the run is over
         self.lost_to = None
         self.offer = []
@@ -197,7 +202,11 @@ class Run:
     def start(self, width, height):
         """The Game for the current node, carrying the run's HP, boons and army into it."""
         m = self.node.mission(self.board, self.garrison)
-        game = Game(width, height, self.node.seed, replace(m, allies=self.allies, captains=self.captains))
+        slots = min(NEMESIS_SLOTS.get(self.node.kind, 0), len(self.nemeses))
+        nemeses = tuple(self.rng.sample(self.nemeses, slots)) if slots else ()
+        game = Game(width, height, self.node.seed,
+                    replace(m, allies=self.allies, captains=self.captains, nemeses=nemeses))
+        game.usage = dict(self.usage)
         game.player.hp = self.hp
         game.boons = dict(self.boons)
         game.upgrades = set(self.upgrades)
@@ -211,6 +220,7 @@ class Run:
         self.stats.time += game.time
         self.stats.defeated += game.stats.defeated
         self.stats.damage_taken += game.stats.damage_taken
+        self.usage = dict(game.usage)
         if game.state != 'victory':
             self.lost_to = node
             self.outcome = 'lost'
@@ -219,12 +229,23 @@ class Run:
         self.allies = game.reserve + sum(a.alive and a.kind is ALLY for a in game.allies)
         self.captains = game.captains_spare + sum(1 for r in game.rooms.values() if r.captain and r.captain.alive)
         self.node = None
+        self._update_nemeses(game)
         if node.kind == BOSS:
             self.outcome = 'won'
             return
         if node.kind == ELITE:
             self.captains += ELITE_CAPTAINS
         self._offer_boons(f'{node.name} won: choose a boon', node.reward)
+
+    def _update_nemeses(self, game):
+        self.nemeses = [n for n in self.nemeses if n not in game.slain]
+        for n in game.escaped:
+            if n in self.nemeses:
+                continue
+            taken = {o.name for o in self.nemeses}
+            if n.name in taken:
+                n.name = self.rng.choice([name for name in NEMESIS_NAMES if name not in taken] or NEMESIS_NAMES)
+            self.nemeses.append(n)
 
     # -------------------------------------------------------------- rewards
 

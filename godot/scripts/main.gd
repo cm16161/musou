@@ -528,6 +528,8 @@ func _draw_unit(e: Game.Enemy) -> void:
 		tint = Color(0.6, 1.0, 0.5)
 	if e.state == 'windup' and not friendly and e.kind != Defs.COMMANDER:
 		tint = tint * Color(1.0, 1.0, 0.45)
+	if e.fleeing != '' and frame % 12 < 6:
+		tint = Color(1.0, 0.9, 0.3)
 	if e.tumbling():
 		angle = frame * 0.6
 	elif e.state == 'stagger' and e.frozen <= 0:
@@ -682,6 +684,15 @@ func _draw_hud() -> void:
 	elif not r.claimed:
 		text(Vector2(x, y), 'No Commander - clear the room!', STYLE.kill, 14)
 	y += LINE
+	var resists := '/'.join(r.traits.map(func(t): return Defs.TRAIT_WEAPON[t]))
+	if boss and boss.fleeing != '':
+		text(Vector2(x, y), 'FLEEING - cut it down!', STYLE.title, 14)
+	elif boss and boss.nemesis:
+		text(Vector2(x, y), '%s R%d resists %s' % [boss.nemesis.title(), boss.nemesis.rank, resists], STYLE.musou, 14,
+				HORIZONTAL_ALIGNMENT_LEFT, HUD_W)
+	elif not r.traits.is_empty() and not r.claimed:
+		text(Vector2(x, y), '%s: resists %s' % [Defs.TRAIT_NAMES[r.traits[0]], resists], STYLE.title, 14)
+	y += LINE
 	text(Vector2(x, y), 'Army  %d allies  %d captains spare' % [g.reserve, g.captains_spare],
 			STYLE.kill if g.reserve else STYLE.hurt, 14)
 	y += LINE
@@ -812,6 +823,7 @@ func _draw_mission_end() -> void:
 		['Backstabs / crits', '%d / %d' % [s.backstabs, s.crits]],
 		['Shatters', s.shatters],
 		['Status kills', s.status_kills],
+		['Fled / avenged', '%d / %d' % [s.escaped, s.nemeses_slain]],
 	]
 	var rect := Rect2(250, 90, 400, 90 + rows.size() * 22)
 	panel(rect, STYLE.kill if won else STYLE.hurt)
@@ -905,6 +917,19 @@ func _draw_run_panel() -> void:
 			text(Vector2(x + 36, y + 28), info[0], STYLE.info, 13)
 			text(Vector2(x + 36, y + 46), info[1], STYLE.kill, 13)
 			y += 66
+	if not run.nemeses.is_empty():
+		y += 6
+		text(Vector2(x, y), 'Nemeses at large', STYLE.dim, 13)
+		y += LINE
+		var ranked := run.nemeses.duplicate()
+		ranked.sort_custom(func(a, b): return a.rank > b.rank)
+		for n in ranked.slice(0, 3):
+			text(Vector2(x, y), '%s  R%d  fled %s' % [n.name, n.rank, n.origin], STYLE.hurt, 13,
+					HORIZONTAL_ALIGNMENT_LEFT, HUD_W)
+			y += LINE - 2
+		if ranked.size() > 3:
+			text(Vector2(x, y), '+%d more' % (ranked.size() - 3), STYLE.dim, 13)
+			y += LINE - 2
 	y = maxf(y + 10, 560)
 	text(Vector2(x, y), 'Legend', STYLE.dim, 13)
 	y += 8

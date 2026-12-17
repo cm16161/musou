@@ -112,6 +112,16 @@ const OVERLOAD_DAMAGE := 20
 const OVERLOAD_RADIUS := 4.0
 const ARC_TIME := 0.2
 const WARLORD_HP := 3
+const WARLORD_RETREATS := [0.6, 0.3]   # HP fractions at which the Warlord falls back to a hostile chamber next door
+const FLEE_HP := 0.3            # a Commander this badly hurt may run for a doorway
+const FLEE_CHANCE := 0.3
+const NEMESIS_FLEE_CHANCE := 0.5
+const FLEE_SPEED := 8.0
+const FLEE_EXIT := 1.5          # reaching this close to the doorway gets it away
+const NEMESIS_MAX_RANK := 3
+const NEMESIS_HP := 0.3         # extra Commander HP per rank
+const TRAIT_CHANCE := 0.75      # chance a chamber's Commander and Veterans are drilled against one weapon
+const RESIST_DAMAGE := 0.5
 const ENEMY_TURN_RATE := 4.0
 const BACKSTAB_COS := 0.5
 const BACKSTAB_DAMAGE := 2.0
@@ -132,6 +142,7 @@ const DOOR_HALF_WIDTH := 2
 const DOOR_HALF_HEIGHT := 1
 const DOOR_DIRS := {'N': Vector2i(0, -1), 'S': Vector2i(0, 1), 'W': Vector2i(-1, 0), 'E': Vector2i(1, 0)}
 const OPPOSITE := {'N': 'S', 'S': 'N', 'W': 'E', 'E': 'W'}
+const SIDE_NAMES := {'N': 'north', 'S': 'south', 'W': 'west', 'E': 'east'}
 const LINE_POINT_BLANK := 3.0
 
 const STATUSES := ['burn', 'chill', 'shock', 'poison', 'nature']
@@ -146,6 +157,25 @@ const STATUS_TEXT := {'burn': 'burn (damage over time, spreads on death)',
 		'poison': 'poison (stacking damage over time, up to 5)',
 		'nature': 'root (holds foes in place; +25% damage to them)'}
 const BOON_CHOICES := 3
+
+# Each weapon has one trait that blunts it: a resisting foe takes half damage from it and is not staggered by it.
+const WEAKNESS := {'Sword': 'plated', 'Spear': 'parrying', 'Axe': 'nimble', 'Bow': 'shielded', 'Daggers': 'watchful',
+		'Magic': 'warded'}
+const TRAITS := ['plated', 'parrying', 'nimble', 'shielded', 'watchful', 'warded']
+const TRAIT_WEAPON := {'plated': 'Sword', 'parrying': 'Spear', 'nimble': 'Axe', 'shielded': 'Bow',
+		'watchful': 'Daggers', 'warded': 'Magic'}
+const TRAIT_NAMES := {'plated': 'Plated', 'parrying': 'Parrying', 'nimble': 'Nimble', 'shielded': 'Shielded',
+		'watchful': 'Watchful', 'warded': 'Warded'}
+const TRAIT_TEXT := {'plated': 'Sword glances off plate',
+		'parrying': 'parries Spear thrusts',
+		'nimble': 'sidesteps slow Axe blows',
+		'shielded': 'blocks arrows from the front',
+		'watchful': 'never shows its back to Daggers',
+		'warded': 'wards against Magic'}
+const EPITHETS := {'plated': 'Ironclad', 'parrying': 'Parrier', 'nimble': 'Quick', 'shielded': 'Shieldbearer',
+		'watchful': 'Wary', 'warded': 'Spellproof'}
+const NEMESIS_NAMES := ['Brask', 'Morvane', 'Hadrek', 'Sorrel', 'Vesk', 'Ottar', 'Durn', 'Ilsa', 'Fenwick', 'Garro',
+		'Tamsin', 'Corvo', 'Rhun', 'Yarrow', 'Belka', 'Oskar']
 
 const DIRECTION_NAMES := {
 	Vector2i(0, -1): 'N', Vector2i(1, -1): 'NE', Vector2i(1, 0): 'E', Vector2i(1, 1): 'SE',
@@ -219,6 +249,22 @@ class Boon:
 		slot = s
 		status = st
 		requires = r
+
+
+## A Commander that ran from you and comes back in a later mission, drilled against your favourite weapons.
+class Nemesis:
+	var name: String
+	var rank := 1
+	var traits: Array = []
+	var origin := ''     # the chamber it last fled from
+
+	func _init(n: String, r := 1, o := '') -> void:
+		name = n
+		rank = r
+		origin = o
+
+	func title() -> String:
+		return '%s the %s' % [name, EPITHETS[traits[0]]] if not traits.is_empty() else name
 
 
 class EnemyType:
@@ -388,6 +434,7 @@ static var DAGGERS := Weapon.new('Daggers', [TWIN_SLASH, TWIN_SLASH, CROSS_CUT],
 static var MAGIC := Weapon.new('Magic', [FIREBOLT, FIREBOLT, FIREBALL],
 		[METEOR, FROST_NOVA, CHAIN_LIGHTNING, BLIZZARD], CATACLYSM, 'icon_magic')
 static var WEAPONS: Array = [SWORD, SPEAR, AXE, BOW, DAGGERS, MAGIC]
+static var SPEC_WEAPON: Dictionary = _spec_weapons()
 static var BACKSTABBERS: Dictionary = _with_finales(DAGGERS.lights + DAGGERS.finishers + [DAGGERS.musou])
 static var STRONG_FINISHERS: Dictionary = _strong_finishers()
 
@@ -417,6 +464,25 @@ static func _with_finales(tops: Array) -> Dictionary:
 		if top.finale:
 			found[top.finale] = true
 	return found
+
+
+static func _spec_weapons() -> Dictionary:
+	var found := {}
+	for w in WEAPONS:
+		for s in _with_finales(w.lights + w.finishers + [w.musou]):
+			found[s] = w
+	return found
+
+
+## Traits against the `count` weapons that have dealt the most damage; random ones make up any shortfall.
+static func counter_traits(usage: Dictionary, count: int, rng: Rng) -> Array:
+	var used := usage.keys().filter(func(w): return usage[w] > 0)
+	used.sort_custom(func(a, b): return usage[a] > usage[b])
+	var traits := []
+	for w in used.slice(0, count):
+		traits.append(WEAKNESS[w])
+	var rest := TRAITS.filter(func(t): return not (t in traits))
+	return traits + rng.sample(rest, count - traits.size())
 
 
 static func _strong_finishers() -> Dictionary:

@@ -67,6 +67,11 @@ class Enemy:
 	var poison_tick := 0.0
 	var rooted := 0.0
 	var warlord := false
+	var traits: Array = []
+	var nemesis: Defs.Nemesis = null
+	var flee_at: Array = []        # HP fractions still to cross at which this Commander considers running
+	var fleeing := ''              # the side it is running for
+	var walk_speed := 0.0
 
 	func _init(p: Vector2, rng: Rng, wave := 1, k: Defs.EnemyType = null) -> void:
 		kind = k if k else Defs.INFANTRY
@@ -83,7 +88,7 @@ class Enemy:
 	## Returns false when armour absorbed the stagger.
 	func knock(direction: Vector2, distance: float, stagger_amount: float, armoured := true) -> bool:
 		distance *= kind.knockback_taken
-		var staggered := stagger_amount >= (kind.stagger_threshold if armoured else 0.0)
+		var staggered := stagger_amount > 0 and stagger_amount >= (kind.stagger_threshold if armoured else 0.0)
 		if not staggered:
 			distance *= 0.5
 		kb = direction * distance * Defs.KNOCKBACK_DECAY
@@ -103,6 +108,8 @@ class Room:
 	var left_at := 0.0
 	var defending := false         # an assault arrived while the player was here
 	var captain: Enemy = null      # allied captain posted here; persists, with its HP, while the chamber is yours
+	var traits: Array = []         # what the garrison's Commander and Veterans resist
+	var nemesis: Defs.Nemesis = null
 
 	func _init(p: Vector2i, n: String, k: String, c: bool) -> void:
 		gpos = p
@@ -122,6 +129,7 @@ class Mission:
 	var veteran_scale := 1.0
 	var warlord := false
 	var layout: Variant = null     # {Vector2i: perk} for every chamber; null draws a new one each run
+	var nemeses: Array = []        # Defs.Nemesis records, each given command of a chamber
 
 	func home() -> Vector2i:
 		return Vector2i(cols / 2, rows / 2)
@@ -142,7 +150,7 @@ class Mission:
 	func copy() -> Mission:
 		var m := Mission.new()
 		for p in ['cols', 'rows', 'garrison', 'time_limit', 'allies', 'captains', 'boons', 'veteran_scale',
-				'warlord', 'layout']:
+				'warlord', 'layout', 'nemeses']:
 			m.set(p, get(p))
 		return m
 
@@ -201,6 +209,7 @@ class Strike:
 	var crits := 0
 	var shattered := 0
 	var shocked := {}   # each foe sends out at most one arc per attack
+	var resisted := false
 
 	func _init(s: Defs.AttackSpec, p: int) -> void:
 		spec = s
@@ -264,6 +273,9 @@ class Stats:
 	var crits := 0
 	var shatters := 0
 	var status_kills := 0
+	var escaped := 0
+	var nemeses_slain := 0
+	var resisted := 0
 
 
 var rng: Rng
@@ -275,6 +287,10 @@ var player: Player
 var rooms := {}            # Vector2i -> Room
 var room: Room
 var warlord_room: Variant = null
+var warlord_reserve: Enemy = null   # the Warlord, waiting in an unvisited chamber it fell back to
+var usage := {}                     # damage dealt with each weapon, by name; a run carries it between missions
+var escaped: Array = []             # Nemesis records of Commanders that got away this mission
+var slain: Array = []               # Nemeses killed this mission
 var room_wave := 0
 var enemies: Array = []
 var allies: Array = []
@@ -327,6 +343,11 @@ func _init(seed_value: Variant = null, m: Mission = null) -> void:
 				best = pos
 				best_key = key
 		warlord_room = best
+	if not mission.nemeses.is_empty():
+		var free := rooms.keys().filter(func(pos): return pos != home and pos != warlord_room)
+		var picked := rng.sample(free, mini(free.size(), mission.nemeses.size()))
+		for i in picked.size():
+			rooms[picked[i]].nemesis = mission.nemeses[i]
 	reserve = mission.allies
 	captains_spare = mission.captains
 	assault_timer = Defs.ASSAULT_FIRST * assault_tempo()
@@ -533,10 +554,8 @@ func enter_room(pos: Vector2i, via := '') -> void:
 		else:
 			_post_captain(r)
 	elif r.garrison == null:
-		enemies = _spawn_garrison()
 		add_log('Storming %s!' % r.name, 'hurt')
-		if r.gpos == warlord_room:
-			add_log('The WARLORD holds this chamber!', 'hurt')
+		enemies = _spawn_garrison()
 		flash = 0.15
 		flash_kind = 'heavy'
 	else:
@@ -547,10 +566,14 @@ func enter_room(pos: Vector2i, via := '') -> void:
 		add_log('%s: %d regroup' % [r.name, enemies.size()], 'hurt')
 		if rejoined:
 			add_log('%d fresh soldiers rejoined' % rejoined, 'hurt')
+		if enemies.any(func(e): return e.warlord):
+			add_log('The WARLORD holds this chamber!', 'hurt')
 
 
 func _leave_room() -> void:
 	var r := room
+	for e in enemies.filter(func(e): return e.alive and e.fleeing != ''):
+		_escape(e)
 	for a in allies:
 		if a.alive and a != r.captain:
 			_return_ally(a)
@@ -712,11 +735,44 @@ func _spawn_garrison() -> Array:
 			list.append(e)
 	var bp := c + Vector2(cos(away) * width * 0.25, sin(away) * height * Defs.ASPECT * 0.25)
 	var boss := Enemy.new(clamp_pos(bp), rng, level, Defs.COMMANDER)
-	if room.gpos == warlord_room:
+	if room.gpos == warlord_room and warlord_reserve:
+		boss = warlord_reserve
+		warlord_reserve = null
+		boss.pos = clamp_pos(bp)
+		room.traits = boss.traits
+	elif room.gpos == warlord_room:
 		boss.warlord = true
 		boss.max_hp *= Defs.WARLORD_HP
 		boss.hp = boss.max_hp
+		boss.flee_at = Defs.WARLORD_RETREATS.duplicate()
+		room.traits = Defs.counter_traits(usage, 1, rng)
+	elif room.nemesis:
+		var n := room.nemesis
+		n.traits = Defs.counter_traits(usage, n.rank, rng)
+		room.traits = n.traits
+		boss.nemesis = n
+		boss.max_hp = roundf(boss.max_hp * (1 + Defs.NEMESIS_HP * n.rank))
+		boss.hp = boss.max_hp
+		boss.flee_at = [Defs.FLEE_HP] if n.rank < Defs.NEMESIS_MAX_RANK else []
+	else:
+		boss.flee_at = [Defs.FLEE_HP]
+		if Defs.TRAIT_CHANCE > 0 and rng.random() < Defs.TRAIT_CHANCE:
+			room.traits = [rng.choice(Defs.TRAITS)]
+	boss.traits = room.traits
+	for e in list:
+		if e.kind == Defs.VETERAN:
+			e.traits = room.traits
 	list.append(boss)
+	if boss.warlord:
+		add_log('The WARLORD holds this chamber!', 'hurt')
+	if boss.nemesis:
+		var n := boss.nemesis
+		add_log('%s returns!' % n.title(), 'musou')
+		add_log('Rank %d, fled from %s' % [n.rank, n.origin] if n.origin != '' else 'Rank %d nemesis' % n.rank, 'hurt')
+	if room.traits.size() == 1:
+		add_log('%s: %s' % [Defs.TRAIT_NAMES[room.traits[0]], Defs.TRAIT_TEXT[room.traits[0]]], 'title')
+	elif not room.traits.is_empty():
+		add_log('Resists ' + ', '.join(room.traits.map(func(t): return Defs.TRAIT_WEAPON[t])), 'title')
 	return list
 
 
@@ -784,7 +840,10 @@ func _wave_size(alive: int) -> int:
 	return ceili(missing / 2.0) if _near(room, 'gate') else missing
 
 
-func _raise_squad(at: Vector2, count: int, level: int, role: String, side := 1, spread := 3.0) -> Array:
+## Veterans share `traits`, by default those of the chamber the player is in.
+func _raise_squad(at: Vector2, count: int, level: int, role: String, side := 1, spread := 3.0,
+		traits: Variant = null) -> Array:
+	var shared: Array = room.traits if traits == null else traits
 	var chance := minf(Defs.VETERAN_CHANCE[2], Defs.VETERAN_CHANCE[0] + Defs.VETERAN_CHANCE[1] * (level - 1))
 	var squad := Squad.new(role, count, side)
 	var members := []
@@ -793,6 +852,8 @@ func _raise_squad(at: Vector2, count: int, level: int, role: String, side := 1, 
 		var sp := clamp_pos(at + Vector2(rng.uniform(-spread, spread), rng.uniform(-spread, spread)))
 		var e := Enemy.new(sp, rng, level, kind)
 		e.squad = squad
+		if kind == Defs.VETERAN:
+			e.traits = shared
 		members.append(e)
 	return members
 
@@ -907,9 +968,10 @@ func _launch_assault(a: Assault) -> void:
 	var size := maxi(3, roundi(Defs.ASSAULT_SIZE * mission.scale()))
 	var level := _level()
 	var third := size / 3
-	var force := (_raise_squad(at, size - 2 * third, level, 'line', 1, 5.0)
-			+ _raise_squad(at, third, level, 'flank', -1, 5.0)
-			+ _raise_squad(at, third, level, 'flank', 1, 5.0))
+	var traits := a.source.traits
+	var force := (_raise_squad(at, size - 2 * third, level, 'line', 1, 5.0, traits)
+			+ _raise_squad(at, third, level, 'flank', -1, 5.0, traits)
+			+ _raise_squad(at, third, level, 'flank', 1, 5.0, traits))
 	if target == room:
 		assaults.erase(a)
 		_defend(target, force)
@@ -923,8 +985,16 @@ func _launch_assault(a: Assault) -> void:
 		_overrun(target, force)
 
 
+func _force_traits(force: Array) -> Array:
+	for e in force:
+		if not e.traits.is_empty():
+			return e.traits
+	return []
+
+
 func _defend(r: Room, force: Array) -> void:
 	r.claimed = false
+	r.traits = _force_traits(force)
 	r.defending = true
 	enemies += force
 	support_timer = Defs.ALLY_FIRST
@@ -972,6 +1042,7 @@ func _return_ally(ally: Enemy) -> void:
 
 func _overrun(target: Room, force: Array) -> void:
 	target.claimed = false
+	target.traits = _force_traits(force)
 	target.garrison = force
 	target.wave = 0
 	target.left_at = time
@@ -1224,8 +1295,8 @@ func _hit(strike: Strike, e: Enemy, direction: Vector2, s: Defs.AttackSpec = nul
 	var p := player
 	var damage := float(s.damage)
 	var backstab := false
-	if Defs.BACKSTABBERS.has(s):
-		var blow := direction if s.shape == 'arrow' else Defs.normalize(e.pos - p.pos)
+	var blow := direction if s.shape == 'arrow' else Defs.normalize(e.pos - p.pos)
+	if Defs.BACKSTABBERS.has(s) and not ('watchful' in e.traits):
 		backstab = _from_behind(e, blow)
 	if backstab:
 		damage *= Defs.BACKSTAB_DAMAGE
@@ -1243,6 +1314,12 @@ func _hit(strike: Strike, e: Enemy, direction: Vector2, s: Defs.AttackSpec = nul
 		damage *= Defs.KEEP_COMMANDER_DAMAGE
 	if e.rooted > 0:
 		damage *= Defs.DEEP_ROOTS_BONUS if has('deep-roots') else Defs.ROOT_BONUS
+	var weapon: Defs.Weapon = Defs.SPEC_WEAPON.get(s)
+	var resisted := weapon != null and _resists(e, Defs.WEAKNESS[weapon.name], blow)
+	if resisted:
+		damage *= Defs.RESIST_DAMAGE
+		strike.resisted = true
+		stats.resisted += 1
 	var chance := crit_chance()
 	if chance > 0 and rng.random() < chance:
 		damage *= Defs.CRIT_DAMAGE
@@ -1250,13 +1327,20 @@ func _hit(strike: Strike, e: Enemy, direction: Vector2, s: Defs.AttackSpec = nul
 		stats.crits += 1
 	var dmg := roundi(damage)
 	var dealt := mini(dmg, ceili(e.hp))
+	if weapon:
+		usage[weapon.name] = usage.get(weapon.name, 0) + dealt
 	strike.damage += dealt
 	strike.hits += 1
 	stats.damage_dealt += dealt
 	stats.hits += 1
 	e.hp -= dmg
 	var armoured := not (e.kind == Defs.VETERAN and _near(room, 'armory')) and not (backstab and e.kind != Defs.COMMANDER)
-	if not e.knock(direction, s.knockback * rng.uniform(0.85, 1.15), s.stagger, armoured):
+	var knockback := s.knockback * rng.uniform(0.85, 1.15)
+	var stagger := s.stagger
+	if resisted:
+		knockback *= 0.5
+		stagger = 0.0
+	if not e.knock(direction, knockback, stagger, armoured) and not resisted:
 		strike.armored = true
 	e.flash = 0.15
 	strike.meter += s.meter_per_hit
@@ -1273,6 +1357,8 @@ func _hit(strike: Strike, e: Enemy, direction: Vector2, s: Defs.AttackSpec = nul
 		stats.defeated += 1
 		stats.veterans += 1 if e.kind == Defs.VETERAN else 0
 		stats.commanders += 1 if e.kind == Defs.COMMANDER else 0
+		if e.nemesis:
+			_avenge(e.nemesis)
 		if e.burn > 0:
 			_spread_burn(e)
 	elif status == 'burn':
@@ -1288,6 +1374,104 @@ func _hit(strike: Strike, e: Enemy, direction: Vector2, s: Defs.AttackSpec = nul
 		_shock_from(e, strike, potency)
 	elif shattered and has('thunderfrost'):
 		_shock_from(e, strike)
+
+
+## A shield only turns arrows that strike it from the front.
+func _resists(e: Enemy, trait_name: String, blow: Vector2) -> bool:
+	if not (trait_name in e.traits):
+		return false
+	return trait_name != 'shielded' or e.facing.dot(blow) < 0
+
+
+# --------------------------------------------------------------- nemeses
+
+func _avenge(n: Defs.Nemesis) -> void:
+	var p := player
+	slain.append(n)
+	stats.nemeses_slain += 1
+	p.meter = 100.0
+	add_log('%s is slain!' % n.title(), 'musou')
+	floaters.append(Floater.new('NEMESIS SLAIN!', p.pos + Vector2(0, -Defs.ASPECT * 3.5), 'musou', 2.0))
+
+
+## Called as the Commander's HP crosses a threshold in `flee_at`; it may make for a doorway.
+func _consider_flight(e: Enemy) -> void:
+	while not e.flee_at.is_empty() and e.hp <= e.max_hp * e.flee_at[0]:
+		e.flee_at.pop_front()
+	if e.fleeing != '':
+		return
+	var all_doors := doors()
+	var hostile := all_doors.filter(func(side): return not neighbour(side).claimed)
+	var sides: Array
+	if e.warlord:
+		sides = hostile
+	else:
+		if rng.random() >= (Defs.NEMESIS_FLEE_CHANCE if e.nemesis else Defs.FLEE_CHANCE):
+			return
+		sides = hostile if not hostile.is_empty() else all_doors
+	if sides.is_empty():
+		return
+	var p := player
+	var best := ''
+	for side in sides:
+		if best == '' or door_point(side).distance_to(p.pos) > door_point(best).distance_to(p.pos):
+			best = side
+	e.fleeing = best
+	e.state = 'chase'
+	e.windup = 0.0
+	e.engaged = true
+	e.walk_speed = e.speed
+	e.speed = Defs.FLEE_SPEED
+	var who := 'The WARLORD' if e.warlord else e.nemesis.title() if e.nemesis else 'The Commander'
+	add_log('%s flees %s!' % [who, Defs.SIDE_NAMES[best]], 'hurt')
+	add_log('Cut it down before it escapes', 'info')
+	floaters.append(Floater.new('FLEEING!', e.pos + Vector2(0, -Defs.ASPECT * 1.5), 'title', 1.5))
+
+
+## The fleeing Commander reaches its doorway: the Warlord falls back next door, anyone else is gone.
+func _escape(e: Enemy) -> void:
+	var side := e.fleeing
+	e.fleeing = ''
+	var dest := neighbour(side)
+	e.alive = false
+	e.corpse = 0.0
+	e.kb = Vector2.ZERO
+	stats.escaped += 1
+	enemies = enemies.filter(func(o): return o != e)
+	if e.warlord:
+		e.alive = true
+		e.speed = e.walk_speed
+		e.state = 'chase'
+		e.target = null
+		e.engaged = false
+		e.post = null
+		e.windup = 0.0
+		warlord_room = dest.gpos
+		if dest.garrison == null:
+			warlord_reserve = e
+		else:
+			e.pos = centre()
+			dest.garrison = dest.garrison.filter(func(o): return o.kind != Defs.COMMANDER) + [e]
+			dest.traits = e.traits
+		add_log('The WARLORD falls back to %s!' % dest.name, 'hurt')
+		return
+	var n := e.nemesis
+	if n:
+		n.rank = mini(Defs.NEMESIS_MAX_RANK, n.rank + 1)
+	else:
+		n = Defs.Nemesis.new(_nemesis_name())
+	n.origin = room.name
+	escaped.append(n)
+	add_log('%s escapes! It will be back' % n.name, 'hurt')
+	floaters.append(Floater.new('ESCAPED!', player.pos + Vector2(0, -Defs.ASPECT * 3), 'hurt', 1.8))
+
+
+func _nemesis_name() -> String:
+	var taken := {}
+	for n in mission.nemeses + escaped:
+		taken[n.name] = true
+	var free := Defs.NEMESIS_NAMES.filter(func(nm): return not taken.has(nm))
+	return rng.choice(free if not free.is_empty() else Defs.NEMESIS_NAMES)
 
 
 # -------------------------------------------------------------- statuses
@@ -1370,6 +1554,8 @@ func _status_damage(e: Enemy, amount: int) -> void:
 		if e.kind == Defs.COMMANDER:
 			add_log('COMMANDER DEFEATED!', 'musou')
 			floaters.append(Floater.new('COMMANDER DOWN!', p.pos + Vector2(0, -Defs.ASPECT * 3), 'musou', 1.8))
+		if e.nemesis:
+			_avenge(e.nemesis)
 		if e.burn > 0:
 			_spread_burn(e)
 
@@ -1429,6 +1615,8 @@ func _resolve(strike: Strike) -> void:
 		add_log('%s: miss' % s.name, 'dim')
 	if strike.armored:
 		floaters.append(Floater.new('ARMOR', p.pos + Vector2(0, Defs.ASPECT * 2.5), 'dim', 0.5))
+	if strike.resisted:
+		floaters.append(Floater.new('RESISTED', p.pos + Vector2(0, Defs.ASPECT * 3), 'dim', 0.7))
 	if strike.backstabs:
 		floaters.append(Floater.new('BACKSTAB!', p.pos + Vector2(0, -Defs.ASPECT * 2.5), 'heavy', 1.0))
 	elif strike.crits:
@@ -1802,6 +1990,8 @@ func _update_enemies(dt: float) -> void:
 		_tick_status(e, dt)
 		if not e.alive:
 			continue
+		if not e.flee_at.is_empty() and e.hp <= e.max_hp * e.flee_at[0]:
+			_consider_flight(e)
 
 		var kind: Defs.EnemyType = e.kind
 		var slow: float = 1.0 - Defs.CHILL_SLOW * e.chill
@@ -1843,6 +2033,12 @@ func _update_enemies(dt: float) -> void:
 				if target == p and e.squad:
 					e.engaged = false
 					e.returning = true
+		elif e.fleeing != '':
+			var exit_v := door_point(e.fleeing, 0.5) - e.pos
+			if exit_v.length() <= Defs.FLEE_EXIT:
+				_escape(e)
+				continue
+			v = exit_v.normalized() * e.speed
 		else:
 			if kind == Defs.COMMANDER and not e.engaged and _commander_advances(e, alive):
 				e.engaged = true
